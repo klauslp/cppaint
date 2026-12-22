@@ -1,0 +1,17 @@
+# Build outputs
+build/
+out/
+vcpkg_installed/
+
+# IDE & Editor files
+.vs/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+.cache/
+compile_commands.json
+
+# OS files
+Thumbs.db
+.DS_Store

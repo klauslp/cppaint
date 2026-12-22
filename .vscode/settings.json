@@ -1,0 +1,12 @@
+{
+    "files.associations": {
+        "*.tpp": "cpp",
+        "*.cc": "cpp",
+        "*.cxx": "cpp",
+        "*.hpp": "cpp",
+        "*.h": "cpp",
+        "*.hxx": "cpp"
+    },
+    "C_Cpp.default.compilerPath": "cl.exe",
+
+}

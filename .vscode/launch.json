@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug cppaint_desktop_essentials",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/windows-vs-debug/Debug/cppaint_desktop_essentials.exe",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Build (selected preset)",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Debug cppaint_tests",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/windows-vs-debug/Debug/cppaint_tests.exe",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Build (selected preset)",
+      "console": "integratedTerminal"
+    }
+  ]
+}
