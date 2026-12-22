@@ -1,6 +1,6 @@
 # cppaint
 
-**cppaint** is a lightweight, modern C++20 custom-drawn GUI framework for Windows (Win32, Direct2D, DirectWrite), built with zero external runtime dependencies, a U++-inspired non-owning widget model, and strict SOLID boundaries for headless unit testing and future cross-platform backends.
+**cppaint** (`v0.9.0`, pre-1.0) is a lightweight, modern C++20 custom-drawn GUI framework for Windows (Win32, Direct2D, DirectWrite). It combines zero external runtime dependencies and a [Ultimate++ (U++)](https://www.ultimatepp.org/)-inspired non-owning widget tree with explicit platform and rendering interfaces (`IPlatformFactory`, `IPlatformWindow`, `IRenderContext`, `ITextMeasurer`) for headless unit testing and future cross-platform backends.
 
 ## Screenshots
 
@@ -24,6 +24,8 @@
 ## Quick Start
 
 ```cpp
+#include <string>
+
 #include "cppaint/core/application.hpp"
 #include "cppaint/core/theme.hpp"
 #include "cppaint/layout/box_layout.hpp"
@@ -53,6 +55,10 @@ class MainWindow : public cppaint::Window {
 
  private:
   int clicks_ = 0;
+
+  // Non-owning member widgets: children automatically detach from their parent
+  // in ~Widget() (declaring containers before children keeps teardown order
+  // natural, though any member declaration order is RAII-safe).
   cppaint::VBox root_;
   cppaint::Label label_;
   cppaint::Button button_;
@@ -66,49 +72,71 @@ int main() {
 }
 ```
 
-## Documentation
+## Using cppaint in Your Project
 
-* **[API Reference (Developer & AI Agent Guide)](doc/api_reference.md)** — Complete public API reference usable without reading `src/`.
-* **[Technical Specification](doc/cppaint_spec.md)** — Architecture, design philosophy, and roadmap.
-* **[Examples](examples/README.md)** — 9 runnable examples covering every milestone (`hello_world`, `controls_showcase`, `mvvm_counter`, `text_and_popups`, `data_grid_crud`, `grid_and_styling`, `dining_philosophers`, `menus_and_tabs`, `desktop_essentials`).
-
-## Platform Support & Requirements
-
-* **Tested on:** Windows 11 (x64, Visual Studio 2022 / MSVC, CMake 3.25+, C++20).
-* **Supported OS:** Windows 10 (version 1703+ for Per-Monitor V2 DPI; version 2004+ for automatic Dark Title Bar) and Windows 11. Windows 7 / 8 are not supported.
-* **Future backends:** All OS and GPU calls sit behind abstract interfaces (`IPlatformFactory`, `IPlatformWindow`, `IRenderContext`, `ITextMeasurer`) to allow future Linux/macOS backends without changing core or widget code.
-
-## Building & Testing (Windows / MSVC)
-
-```powershell
-cmake --preset windows-vs-debug
-cmake --build --preset windows-vs-debug
-ctest --test-dir build/windows-vs-debug -C Debug --output-on-failure
-```
-
-## Installing & Using in Another Project
-
-Install `cppaint` (headers, static library, CMake config, docs, and examples) to a local prefix:
-
-```powershell
-cmake --preset windows-vs-release
-cmake --build --preset windows-vs-release --target cppaint
-cmake --install build/windows-vs-release --config Release --prefix C:/cplusplus/libraries/cppaint/v0.9.0
-cmake --build --preset windows-vs-debug --target cppaint
-cmake --install build/windows-vs-debug --config Debug --prefix C:/cplusplus/libraries/cppaint/v0.9.0
-```
-
-Then consume it in any CMake project:
+### Option 1: CMake `FetchContent` (Fastest way to try it)
 
 ```cmake
-find_package(cppaint CONFIG REQUIRED)
+include(FetchContent)
+FetchContent_Declare(cppaint
+  GIT_REPOSITORY https://github.com/klauslp/cppaint.git
+  GIT_TAG v0.9.0
+)
+FetchContent_MakeAvailable(cppaint)
 
 add_executable(my_app src/main.cpp)
 target_link_libraries(my_app PRIVATE cppaint::cppaint)
 cppaint_configure_gui_target(my_app)  # Hides Windows console window while keeping int main()
 ```
 
-Configure your consumer project with `-DCMAKE_PREFIX_PATH="C:/cplusplus/libraries/cppaint/v0.9.0"`.
+*(You can also vendor the repo and use `add_subdirectory(cppaint)` — examples and tests are disabled automatically when `cppaint` is not the top-level CMake project.)*
+
+### Option 2: Local `cmake --install` + `find_package`
+
+`cppaint` installs Release and Debug libraries into separate per-configuration folders (`lib/Release/cppaint.lib` and `lib/Debug/cppaint.lib`), so both configurations safely coexist in the same prefix without CRT mismatches:
+
+```powershell
+cmake --preset windows-vs-release
+cmake --build --preset windows-vs-release --target cppaint
+cmake --install build/windows-vs-release --config Release --prefix C:/deps/cppaint
+
+cmake --build --preset windows-vs-debug --target cppaint
+cmake --install build/windows-vs-debug --config Debug --prefix C:/deps/cppaint
+```
+
+Then in your consumer `CMakeLists.txt` (configure with `-DCMAKE_PREFIX_PATH="C:/deps/cppaint"`):
+
+```cmake
+find_package(cppaint CONFIG REQUIRED)
+
+add_executable(my_app src/main.cpp)
+target_link_libraries(my_app PRIVATE cppaint::cppaint)
+cppaint_configure_gui_target(my_app)
+```
+
+## Documentation
+
+* **[API Reference (Developer & AI Agent Guide)](doc/api_reference.md)** — Complete public API reference usable without reading `src/`.
+* **[Technical Specification](doc/cppaint_spec.md)** — Architecture, design philosophy, and roadmap.
+* **[Examples](examples/README.md)** — 9 runnable examples covering every milestone (`hello_world`, `controls_showcase`, `mvvm_counter`, `text_and_popups`, `data_grid_crud`, `grid_and_styling`, `dining_philosophers`, `menus_and_tabs`, `desktop_essentials`).
+
+## Platform Support & Known Limitations
+
+* **Tested on:** Windows 11 (x64, Visual Studio 2022 / MSVC, CMake 3.25+, C++20).
+* **Supported OS:** Windows 10 (version 1703+ for Per-Monitor V2 DPI; version 2004+ for automatic Dark Title Bar) and Windows 11. Windows 7 / 8 are not supported.
+* **Known Limitations (v0.9.0):**
+  * **Windows-only backend** at present (Linux/macOS backends are not yet implemented, though OS/GPU calls are isolated behind abstract interfaces).
+  * **No Windows UI Automation (UIA)** / screen-reader accessibility support yet.
+  * **No advanced IME / Text Services Framework** (CJK composition / emoji picker).
+  * **No foreign child `HWND` hosting** (e.g., embedded WebView2 or native 3D child viewports).
+
+## Building & Running Tests
+
+```powershell
+cmake --preset windows-vs-debug
+cmake --build --preset windows-vs-debug
+ctest --test-dir build/windows-vs-debug -C Debug --output-on-failure
+```
 
 ## Credits & Development Notes
 

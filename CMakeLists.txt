@@ -5,8 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(CPPAINT_BUILD_EXAMPLES "Build cppaint examples" ON)
-option(CPPAINT_BUILD_TESTS "Build cppaint unit tests" ON)
+option(CPPAINT_BUILD_EXAMPLES "Build cppaint examples" ${PROJECT_IS_TOP_LEVEL})
+option(CPPAINT_BUILD_TESTS "Build cppaint unit tests" ${PROJECT_IS_TOP_LEVEL})
 
 set(CPPAINT_CORE_SOURCES
   src/core/application.cpp

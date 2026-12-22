@@ -6,7 +6,7 @@
 
 ## 1. Consuming cppaint via CMake
 
-If installed to e.g. `C:/cplusplus/libraries/cppaint/v0.9.0`:
+If installed to a local prefix (e.g., `C:/deps/cppaint`):
 
 ```cmake
 cmake_minimum_required(VERSION 3.25)
@@ -23,7 +23,7 @@ target_link_libraries(my_gui_app PRIVATE cppaint::cppaint)
 cppaint_configure_gui_target(my_gui_app)
 ```
 
-Configure with `-DCMAKE_PREFIX_PATH="C:/cplusplus/libraries/cppaint/v0.9.0"`.
+Configure with `-DCMAKE_PREFIX_PATH="C:/deps/cppaint"`.
 
 ---
 
