@@ -2,6 +2,14 @@
 
 **cppaint** is a lightweight, modern C++20 custom-drawn GUI framework for Windows (Win32, Direct2D, DirectWrite), built with zero external runtime dependencies, a U++-inspired non-owning widget model, and strict SOLID boundaries for headless unit testing and future cross-platform backends.
 
+## Screenshots
+
+| Dining Philosophers (2D `Canvas` + 5 Threads) | Desktop Essentials (`MenuBar`, Dark Title Bar, Dialogs) |
+| :---: | :---: |
+| ![Dining Philosophers](doc/screenshots/dining_philosophers.png) | ![Desktop Essentials](doc/screenshots/desktop_essentials.png) |
+| **Controls Showcase (`Splitter`, `ScrollView`, `Slider`, `ProgressBar`)** | **DataGrid CRUD (Virtualized Table + Inline Editing)** |
+| ![Controls Showcase](doc/screenshots/controls_showcase.png) | ![DataGrid CRUD](doc/screenshots/data_grid_crud.png) |
+
 ## Highlights
 
 * **Zero external runtime dependencies:** Built purely on C++20 and native Windows APIs (`d2d1`, `dwrite`, `dwmapi`, `user32`, `gdi32`, `ole32`).
