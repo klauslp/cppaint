@@ -70,6 +70,16 @@ Window::Window(IPlatformFactory& factory)
   }
 }
 
+Window::Window(IPlatformFactory& factory, NonRegisteringTag)
+    : factory_(factory),
+      platform_window_(nullptr),
+      alive_token_(std::make_shared<bool>(true)) {
+  platform_window_ =
+      factory_.CreatePlatformWindow(*this, {640.0f, 480.0f}, "cppaint");
+  platform_window_->RenderContext().SetTheme(theme_);
+  SyncDarkTitleBar();
+}
+
 Window::Window(IPlatformFactory& factory, Window* owner, Rect anchor_screen_dip,
                Size popup_size_dip)
     : factory_(factory),
@@ -119,7 +129,23 @@ void Window::SetSize(Size size_dip) {
   RequestLayout();
 }
 
+void Window::SetMinSize(Size min_size_dip) {
+  platform_window_->SetMinSize(min_size_dip);
+}
+
 Size Window::GetSize() const { return platform_window_->GetSize(); }
+
+void Window::Maximize() { platform_window_->Maximize(); }
+
+void Window::Minimize() { platform_window_->Minimize(); }
+
+void Window::Restore() { platform_window_->Restore(); }
+
+bool Window::IsMaximized() const { return platform_window_->IsMaximized(); }
+
+void Window::SetAcceptFileDrop(bool accept) {
+  platform_window_->SetAcceptFileDrop(accept);
+}
 
 void Window::SetTheme(Theme theme) {
   theme_ = std::move(theme);
@@ -140,9 +166,9 @@ void Window::SyncDarkTitleBar() {
   platform_window_->SetDarkTitleBar(luminance < 0.5f);
 }
 
-void Window::SetStylePainter(std::shared_ptr<IStylePainter> painter) {
-  style_painter_ =
-      painter ? std::move(painter) : std::make_shared<DefaultStylePainter>();
+void Window::SetSurfacePainter(std::shared_ptr<ISurfacePainter> painter) {
+  surface_painter_ =
+      painter ? std::move(painter) : std::make_shared<DefaultSurfacePainter>();
   RequestPaint();
 }
 
@@ -257,8 +283,9 @@ void Window::ClearTimer(uint32_t timer_id) {
   }
 }
 
-void Window::AddShortcut(KeyChord chord, std::function<void()> action) {
-  shortcuts_.push_back({chord, std::move(action)});
+void Window::AddShortcut(KeyChord chord, std::function<void()> action,
+                         ShortcutScope scope) {
+  shortcuts_.push_back({chord, std::move(action), scope});
 }
 
 void Window::ClearShortcuts() { shortcuts_.clear(); }
@@ -525,8 +552,9 @@ void Window::OnMouseLeave() {
 }
 
 void Window::OnKeyDown(const KeyEvent& event) {
+  // 1. Global shortcuts always fire first (e.g., Ctrl+S, Ctrl+Z).
   for (const auto& sc : shortcuts_) {
-    if (sc.chord.Matches(event)) {
+    if (sc.scope == ShortcutScope::kGlobal && sc.chord.Matches(event)) {
       if (sc.action) {
         sc.action();
       }
@@ -534,17 +562,50 @@ void Window::OnKeyDown(const KeyEvent& event) {
     }
   }
 
+  // 2. Tab focus navigation.
   if (event.key_code == key_code::kTab) {
     FocusNext(event.shift);
     return;
   }
 
+  // 3. Dispatch to focused widget (bubbling up parent chain).
   Widget* target = focused_;
   while (target != nullptr) {
     if (target->OnKeyDown(event) == EventResult::kHandled) {
+      return;
+    }
+    target = target->Parent();
+  }
+
+  // 4. Non-text-editing shortcuts (e.g., Space, B, Delete) fire only if the
+  // focused widget is not a text input control and did not consume the key.
+  if (focused_ != nullptr && focused_->WantsTextInput()) {
+    return;
+  }
+  for (const auto& sc : shortcuts_) {
+    if (sc.scope == ShortcutScope::kWhenNotEditingText &&
+        sc.chord.Matches(event)) {
+      if (sc.action) {
+        sc.action();
+      }
+      return;
+    }
+  }
+}
+
+void Window::OnKeyUp(const KeyEvent& event) {
+  Widget* target = focused_;
+  while (target != nullptr) {
+    if (target->OnKeyUp(event) == EventResult::kHandled) {
       break;
     }
     target = target->Parent();
+  }
+}
+
+void Window::OnFilesDropped(std::vector<std::filesystem::path> files) {
+  if (on_files_dropped) {
+    on_files_dropped(files);
   }
 }
 

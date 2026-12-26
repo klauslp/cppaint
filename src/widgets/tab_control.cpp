@@ -205,16 +205,23 @@ void TabControl::PaintSelf(IRenderContext& ctx) {
     const bool hovered = hovered_tab_.has_value() && *hovered_tab_ == i;
 
     const Rect pill = tab.header_rect.Deflate({0.0f, 3.0f, 0.0f, 1.0f});
-    if (active) {
-      ctx.FillRoundedRect(pill, std::min(theme.corner_radius, 5.0f),
-                          theme.bg_control);
-      // Accent underline indicator for active tab.
-      ctx.FillRect({pill.x + 6.0f, kTabBarHeight - 3.0f,
-                    std::max(0.0f, pill.width - 12.0f), 2.5f},
-                   theme.accent);
-    } else if (hovered) {
-      ctx.FillRoundedRect(pill, std::min(theme.corner_radius, 5.0f),
-                          theme.bg_hover);
+    if (active || hovered) {
+      WidgetState tab_state{};
+      tab_state.hovered = hovered;
+      StyleOverride tab_style = style_override_;
+      tab_style.corner_radius = std::min(theme.corner_radius, 5.0f);
+      if (!active && hovered) {
+        tab_style.background = theme.bg_hover;
+        tab_style.border = Color{0.0f, 0.0f, 0.0f, 0.0f};
+      }
+      SurfacePainter().PaintControl(ctx, pill, tab_state, tab_style,
+                                    ControlVariant::kTab);
+      if (active) {
+        // Accent underline indicator for active tab.
+        ctx.FillRect({pill.x + 6.0f, kTabBarHeight - 3.0f,
+                      std::max(0.0f, pill.width - 12.0f), 2.5f},
+                     theme.accent);
+      }
     }
 
     ctx.DrawString(tab.title, pill, active ? active_font : font,

@@ -2,9 +2,16 @@
 
 #include "cppaint/core/style.hpp"
 #include "cppaint/core/theme.hpp"
+#include "cppaint/layout/box_layout.hpp"
 #include "cppaint/layout/grid_layout.hpp"
 #include "cppaint/widgets/button.hpp"
+#include "cppaint/widgets/combo_box.hpp"
 #include "cppaint/widgets/label.hpp"
+#include "cppaint/widgets/progress_bar.hpp"
+#include "cppaint/widgets/slider.hpp"
+#include "cppaint/widgets/tab_bar.hpp"
+#include "cppaint/widgets/text_box.hpp"
+#include "cppaint/widgets/toggle_button.hpp"
 #include "cppaint/widgets/window.hpp"
 #include "mock_platform.hpp"
 #include "test_harness.hpp"
@@ -59,6 +66,11 @@ CPPAINT_TEST(ThemeLoadFromStringParsesColorsFloatsAndStrings) {
     corner_radius = 10.5
     font_size = 16
     font_family = "Cascadia Code"
+    surface_gloss = 0.14
+    surface_gradient = 0.12
+    shadow_alpha = 0.30
+    shadow_offset_y = 3.0
+    border_width = 1.5
   )";
 
   const cppaint::Theme theme = cppaint::Theme::LoadFromString(kThemeToml);
@@ -67,41 +79,100 @@ CPPAINT_TEST(ThemeLoadFromStringParsesColorsFloatsAndStrings) {
   CPPAINT_EXPECT_NEAR(theme.corner_radius, 10.5f, 0.01f);
   CPPAINT_EXPECT_NEAR(theme.font_size, 16.0f, 0.01f);
   CPPAINT_EXPECT_EQ(theme.font_family, "Cascadia Code");
+  CPPAINT_EXPECT_NEAR(theme.surface.gloss_alpha, 0.14f, 0.001f);
+  CPPAINT_EXPECT_NEAR(theme.surface.gradient_strength, 0.12f, 0.001f);
+  CPPAINT_EXPECT_NEAR(theme.surface.shadow_alpha, 0.30f, 0.001f);
+  CPPAINT_EXPECT_NEAR(theme.surface.shadow_offset_y, 3.0f, 0.01f);
+  CPPAINT_EXPECT_NEAR(theme.surface.border_width, 1.5f, 0.01f);
 }
 
-CPPAINT_TEST(CustomStylePainterReceivesButtonAndStyleOverride) {
-  struct CountingPainter : public cppaint::IStylePainter {
-    mutable int button_paints = 0;
-    mutable float last_radius = -1.0f;
+CPPAINT_TEST(CustomSurfacePainterAndGradientTokensWorkAcrossWidgets) {
+  struct CountingSurfacePainter : public cppaint::ISurfacePainter {
+    mutable int control_paints = 0;
+    mutable int card_paints = 0;
+    mutable int bar_fill_paints = 0;
+    mutable float first_override_radius = -1.0f;
 
-    void PaintButton(cppaint::IRenderContext& /*ctx*/, cppaint::Rect /*local*/,
-                     std::string_view /*text*/,
-                     const cppaint::WidgetState& /*state*/,
-                     const cppaint::StyleOverride& style) const override {
-      ++button_paints;
-      if (style.corner_radius.has_value()) {
-        last_radius = *style.corner_radius;
+    void PaintControl(cppaint::IRenderContext& /*ctx*/, cppaint::Rect /*local*/,
+                      const cppaint::WidgetState& /*state*/,
+                      const cppaint::StyleOverride& style,
+                      cppaint::ControlVariant /*variant*/) const override {
+      ++control_paints;
+      if (first_override_radius < 0.0f && style.corner_radius.has_value()) {
+        first_override_radius = *style.corner_radius;
       }
     }
 
-    void PaintLabel(cppaint::IRenderContext& /*ctx*/, cppaint::Rect /*local*/,
-                    std::string_view /*text*/, cppaint::TextAlignment /*align*/,
-                    const cppaint::WidgetState& /*state*/,
-                    const cppaint::StyleOverride& /*style*/) const override {}
+    void PaintCard(cppaint::IRenderContext& /*ctx*/, cppaint::Rect /*local*/,
+                   const cppaint::StyleOverride& /*style*/) const override {
+      ++card_paints;
+    }
+
+    void PaintBarFill(cppaint::IRenderContext& /*ctx*/, cppaint::Rect /*local*/,
+                      cppaint::Color /*base_color*/,
+                      float /*radius*/) const override {
+      ++bar_fill_paints;
+    }
   };
 
   cppaint::test::MockPlatformFactory factory;
   cppaint::Window window(factory);
-  window.SetSize({200.0f, 100.0f});
+  window.SetSize({320.0f, 400.0f});
 
-  auto painter = std::make_shared<CountingPainter>();
-  window.SetStylePainter(painter);
+  auto painter = std::make_shared<CountingSurfacePainter>();
+  window.SetSurfacePainter(painter);
 
+  cppaint::VBox root;
   cppaint::Button btn("Styled");
   btn.SetStyleOverride({.corner_radius = 14.0f});
-  window.SetRoot(&btn);
+  cppaint::ComboBox combo;
+  combo.SetItems({"A", "B"});
+  cppaint::TextBox box("Hello");
+  cppaint::ProgressBar bar(0.5f);
+  cppaint::Slider slider(0.0f, 100.0f, 50.0f);
+  cppaint::ToggleButton toggle("Snap");
+  cppaint::TabBar tabs;
+  tabs.AddTab("Edit");
+  cppaint::Label card("KPI");
+  card.SetStyleOverride({.background = cppaint::Color::FromRgba8(40, 44, 52)});
+
+  root.Add(btn);
+  root.Add(combo);
+  root.Add(box);
+  root.Add(bar);
+  root.Add(slider);
+  root.Add(toggle);
+  root.Add(tabs);
+  root.Add(card);
+  window.SetRoot(&root);
   window.OnPaint();
 
-  CPPAINT_EXPECT_EQ(painter->button_paints, 1);
-  CPPAINT_EXPECT_NEAR(painter->last_radius, 14.0f, 0.01f);
+  CPPAINT_EXPECT_TRUE(painter->control_paints >= 6);
+  CPPAINT_EXPECT_EQ(painter->card_paints, 1);
+  CPPAINT_EXPECT_EQ(painter->bar_fill_paints, 2);
+  CPPAINT_EXPECT_NEAR(painter->first_override_radius, 14.0f, 0.01f);
+
+  // Verify DefaultSurfacePainter: flat theme uses 0 gradients; glossy/gradient
+  // theme invokes FillRoundedRectGradient.
+  window.SetSurfacePainter(std::make_shared<cppaint::DefaultSurfacePainter>());
+  auto& ctx = factory.last_created->render_context;
+  ctx.gradient_calls = 0;
+  window.OnPaint();
+  CPPAINT_EXPECT_EQ(ctx.gradient_calls, 0);
+
+  cppaint::Theme glossy = cppaint::Theme::Dark();
+  glossy.surface.gradient_strength = 0.15f;
+  glossy.surface.gloss_alpha = 0.12f;
+  glossy.surface.shadow_alpha = 0.25f;
+  window.SetTheme(glossy);
+  ctx.gradient_calls = 0;
+  window.OnPaint();
+  CPPAINT_EXPECT_TRUE(ctx.gradient_calls > 0);
+
+  // Label with background override adds card padding in MeasureCore.
+  cppaint::test::MockTextMeasurer measurer;
+  cppaint::MeasureContext mctx(glossy, measurer);
+  cppaint::Label plain("KPI");
+  CPPAINT_EXPECT_TRUE(card.Measure(mctx, {200.0f, 100.0f}).preferred.height >
+                      plain.Measure(mctx, {200.0f, 100.0f}).preferred.height);
 }

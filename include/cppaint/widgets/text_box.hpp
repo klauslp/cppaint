@@ -24,6 +24,7 @@ class TextBox : public Widget {
   size_t CaretIndex() const { return caret_; }
 
   CursorType CursorAt(Point local_point) const override;
+  bool WantsTextInput() const override { return true; }
   EventResult OnMouseDown(const MouseEvent& event) override;
   EventResult OnMouseMove(const MouseEvent& event) override;
   EventResult OnMouseUp(const MouseEvent& event) override;

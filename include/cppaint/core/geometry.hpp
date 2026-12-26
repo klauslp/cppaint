@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -111,6 +112,55 @@ struct SizeMetrics {
   Size max{kUnbounded, kUnbounded};
 
   constexpr bool operator==(const SizeMetrics&) const = default;
+};
+
+// Row-vector 3x2 affine 2D transform matching Direct2D's Matrix3x2F layout:
+//   x' = x * m11 + y * m21 + dx
+//   y' = x * m12 + y * m22 + dy
+struct Transform2D {
+  float m11 = 1.0f;
+  float m12 = 0.0f;
+  float m21 = 0.0f;
+  float m22 = 1.0f;
+  float dx = 0.0f;
+  float dy = 0.0f;
+
+  static constexpr Transform2D Identity() { return {}; }
+
+  static constexpr Transform2D Translation(float x, float y) {
+    return {1.0f, 0.0f, 0.0f, 1.0f, x, y};
+  }
+
+  static constexpr Transform2D Scale(float sx, float sy) {
+    return {sx, 0.0f, 0.0f, sy, 0.0f, 0.0f};
+  }
+
+  static Transform2D Rotation(float radians) {
+    const float c = std::cos(radians);
+    const float s = std::sin(radians);
+    return {c, s, -s, c, 0.0f, 0.0f};
+  }
+
+  // Computes `this * rhs` (apply `this` first, then `rhs`).
+  constexpr Transform2D Multiply(const Transform2D& rhs) const {
+    return {
+        m11 * rhs.m11 + m12 * rhs.m21,
+        m11 * rhs.m12 + m12 * rhs.m22,
+        m21 * rhs.m11 + m22 * rhs.m21,
+        m21 * rhs.m12 + m22 * rhs.m22,
+        dx * rhs.m11 + dy * rhs.m21 + rhs.dx,
+        dx * rhs.m12 + dy * rhs.m22 + rhs.dy,
+    };
+  }
+
+  constexpr Point TransformPoint(Point p) const {
+    return {
+        p.x * m11 + p.y * m21 + dx,
+        p.x * m12 + p.y * m22 + dy,
+    };
+  }
+
+  constexpr bool operator==(const Transform2D&) const = default;
 };
 
 }  // namespace cppaint

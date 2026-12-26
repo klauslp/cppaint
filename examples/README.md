@@ -1,8 +1,6 @@
 # cppaint Examples
 
-This directory contains small, self-contained examples designed to help new users learn the **cppaint** API.
-
-> **Status:** These examples currently serve as the target API reference matching `doc/cppaint_spec.md` (v0.2). They will be wired into CMake as executable targets as each milestone is implemented.
+This directory contains small, self-contained examples designed to help new users learn the **cppaint** API. All examples build cleanly as CMake targets.
 
 ## Examples
 
@@ -17,3 +15,4 @@ This directory contains small, self-contained examples designed to help new user
 | [`dining_philosophers`](dining_philosophers/main.cpp) | v0.7 | Custom 2D `Canvas` + 5 real worker threads (`std::jthread`, `std::scoped_lock`, `Window::Post`) visualizing Dining Philosophers. |
 | [`menus_and_tabs`](menus_and_tabs/main.cpp) | v0.8 | Classic top `MenuBar`, multi-page `TabControl`, 200-row `DataGrid` with draggable scrollbar & ellipsis, and `Application::ExecutableDir()`. |
 | [`desktop_essentials`](desktop_essentials/main.cpp) | v0.9 | Automatic Dark Title Bar, native `MessageBox`/`FileDialog`, UI `SetInterval` timer, `ProgressBar`, `RadioButton`, hover `Tooltip`, and global `Ctrl+O`/`Ctrl+R` shortcuts. |
+| [`editor_workbench`](editor_workbench/main.cpp) | v1.0 | Mini 2D sprite/rig editor showcasing `TabBar`, collapsible `Splitter`, `TreeView`, `ColorPicker`, `ToggleButton`, `ImageView`/bitmap rendering, `Transform2D`, dashed lines, `FillPolygon`, double-click & drag-and-drop, focus-safe shortcuts, and custom modal `Dialog::ShowModal`. |

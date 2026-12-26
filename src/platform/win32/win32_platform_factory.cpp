@@ -65,6 +65,21 @@ class Win32PlatformFactory : public IPlatformFactory {
     return static_cast<int>(msg.wParam);
   }
 
+  void RunModalLoop(const std::function<bool()>& keep_running) override {
+    MSG msg{};
+    while (keep_running && keep_running()) {
+      const BOOL res = GetMessageW(&msg, nullptr, 0, 0);
+      if (res <= 0) {
+        if (res == 0) {
+          PostQuitMessage(static_cast<int>(msg.wParam));
+        }
+        break;
+      }
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+
   void QuitEventLoop(int exit_code) override { PostQuitMessage(exit_code); }
 
   MessageBoxResult ShowMessageBox(IPlatformWindow* owner,

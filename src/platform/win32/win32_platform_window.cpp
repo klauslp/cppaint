@@ -1,7 +1,11 @@
 #include "win32_platform_window.hpp"
 
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <windowsx.h>
+#ifdef IsMaximized
+#undef IsMaximized
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -24,7 +28,7 @@ void EnsureWindowClassRegistered(WNDPROC wnd_proc) {
   }
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
-  wc.style = CS_HREDRAW | CS_VREDRAW;
+  wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
   wc.lpfnWndProc = wnd_proc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.hIcon = CreateDefaultAppIcon(32);
@@ -168,6 +172,11 @@ void Win32PlatformWindow::SetSize(Size size_dip) {
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+void Win32PlatformWindow::SetMinSize(Size min_size_dip) {
+  min_size_dip_ = {std::max(0.0f, min_size_dip.width),
+                   std::max(0.0f, min_size_dip.height)};
+}
+
 Size Win32PlatformWindow::GetSize() const { return client_size_dip_; }
 
 void Win32PlatformWindow::Show() {
@@ -186,6 +195,40 @@ void Win32PlatformWindow::Hide() {
 void Win32PlatformWindow::Close() {
   if (hwnd_ != nullptr) {
     PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+  }
+}
+
+void Win32PlatformWindow::Maximize() {
+  if (hwnd_ != nullptr) {
+    ShowWindow(hwnd_, SW_MAXIMIZE);
+  }
+}
+
+void Win32PlatformWindow::Minimize() {
+  if (hwnd_ != nullptr) {
+    ShowWindow(hwnd_, SW_MINIMIZE);
+  }
+}
+
+void Win32PlatformWindow::Restore() {
+  if (hwnd_ != nullptr) {
+    ShowWindow(hwnd_, SW_RESTORE);
+  }
+}
+
+bool Win32PlatformWindow::IsMaximized() const {
+  return hwnd_ != nullptr && IsZoomed(hwnd_) != FALSE;
+}
+
+void Win32PlatformWindow::SetEnabled(bool enabled) {
+  if (hwnd_ != nullptr) {
+    EnableWindow(hwnd_, enabled ? TRUE : FALSE);
+  }
+}
+
+void Win32PlatformWindow::SetAcceptFileDrop(bool accept) {
+  if (hwnd_ != nullptr) {
+    DragAcceptFiles(hwnd_, accept ? TRUE : FALSE);
   }
 }
 
@@ -224,6 +267,12 @@ void Win32PlatformWindow::SetCursor(CursorType cursor) {
       break;
     case CursorType::kSizeVertical:
       resource = IDC_SIZENS;
+      break;
+    case CursorType::kCrosshair:
+      resource = IDC_CROSS;
+      break;
+    case CursorType::kMove:
+      resource = IDC_SIZEALL;
       break;
   }
   current_cursor_ = LoadCursorW(nullptr, resource);
@@ -308,7 +357,8 @@ void Win32PlatformWindow::UpdateDpiFromWindow() {
 }
 
 MouseEvent Win32PlatformWindow::MakeMouseEvent(WPARAM wparam, LPARAM lparam,
-                                               MouseButton button) const {
+                                               MouseButton button,
+                                               int click_count) const {
   const float scale = GetDpiScale();
   MouseEvent event{};
   event.position = {
@@ -319,6 +369,17 @@ MouseEvent Win32PlatformWindow::MakeMouseEvent(WPARAM wparam, LPARAM lparam,
   event.shift = (wparam & MK_SHIFT) != 0;
   event.ctrl = (wparam & MK_CONTROL) != 0;
   event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+  event.click_count = click_count;
+  return event;
+}
+
+KeyEvent Win32PlatformWindow::MakeKeyEvent(WPARAM wparam, LPARAM lparam) const {
+  KeyEvent event{};
+  event.key_code = static_cast<uint32_t>(wparam);
+  event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+  event.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+  event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+  event.repeat = (lparam & (1LL << 30)) != 0;
   return event;
 }
 
@@ -420,7 +481,11 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
       return 0;
 
     case WM_LBUTTONDOWN:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft));
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft, 1));
+      return 0;
+
+    case WM_LBUTTONDBLCLK:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft, 2));
       return 0;
 
     case WM_LBUTTONUP:
@@ -428,7 +493,11 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
       return 0;
 
     case WM_RBUTTONDOWN:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight));
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight, 1));
+      return 0;
+
+    case WM_RBUTTONDBLCLK:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight, 2));
       return 0;
 
     case WM_RBUTTONUP:
@@ -436,12 +505,52 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
       return 0;
 
     case WM_MBUTTONDOWN:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle));
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle, 1));
       return 0;
 
     case WM_MBUTTONUP:
       sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle));
       return 0;
+
+    case WM_GETMINMAXINFO: {
+      if (!is_popup_ && (min_size_dip_.width > 0.0f ||
+                         min_size_dip_.height > 0.0f)) {
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+        const float scale = GetDpiScale();
+        RECT rect{0, 0,
+                  static_cast<LONG>(std::lround(min_size_dip_.width * scale)),
+                  static_cast<LONG>(std::lround(min_size_dip_.height * scale))};
+        AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0,
+                                 static_cast<UINT>(dpi_));
+        if (min_size_dip_.width > 0.0f) {
+          mmi->ptMinTrackSize.x = rect.right - rect.left;
+        }
+        if (min_size_dip_.height > 0.0f) {
+          mmi->ptMinTrackSize.y = rect.bottom - rect.top;
+        }
+        return 0;
+      }
+      return DefWindowProcW(hwnd_, msg, wparam, lparam);
+    }
+
+    case WM_DROPFILES: {
+      auto hdrop = reinterpret_cast<HDROP>(wparam);
+      const UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+      std::vector<std::filesystem::path> files;
+      files.reserve(count);
+      for (UINT i = 0; i < count; ++i) {
+        const UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
+        if (len > 0) {
+          std::wstring buf(len + 1, L'\0');
+          DragQueryFileW(hdrop, i, buf.data(), len + 1);
+          buf.resize(len);
+          files.emplace_back(buf);
+        }
+      }
+      DragFinish(hdrop);
+      sink_.OnFilesDropped(std::move(files));
+      return 0;
+    }
 
     case WM_MOUSEWHEEL: {
       POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
@@ -460,16 +569,24 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
       return 0;
     }
 
-    case WM_KEYDOWN: {
-      KeyEvent event{};
-      event.key_code = static_cast<uint32_t>(wparam);
-      event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-      event.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-      event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
-      event.repeat = (lparam & (1LL << 30)) != 0;
-      sink_.OnKeyDown(event);
+    case WM_KEYDOWN:
+      sink_.OnKeyDown(MakeKeyEvent(wparam, lparam));
       return 0;
-    }
+
+    case WM_SYSKEYDOWN:
+      sink_.OnKeyDown(MakeKeyEvent(wparam, lparam));
+      if (wparam == VK_F4) {
+        return DefWindowProcW(hwnd_, msg, wparam, lparam);
+      }
+      return 0;
+
+    case WM_KEYUP:
+      sink_.OnKeyUp(MakeKeyEvent(wparam, lparam));
+      return 0;
+
+    case WM_SYSKEYUP:
+      sink_.OnKeyUp(MakeKeyEvent(wparam, lparam));
+      return DefWindowProcW(hwnd_, msg, wparam, lparam);
 
     case WM_CHAR: {
       TextInputEvent event{};

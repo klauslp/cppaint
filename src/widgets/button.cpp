@@ -67,8 +67,12 @@ void Button::OnMouseLeave() {
 
 SizeMetrics Button::MeasureCore(const MeasureContext& ctx, Size /*available*/) {
   const Theme& theme = ctx.CurrentTheme();
+  FontDesc font = theme.DefaultFont();
+  if (style_override_.font_size.has_value()) {
+    font.size = *style_override_.font_size;
+  }
   const Size text_size =
-      ctx.TextMeasurer().MeasureText(text_, theme.DefaultFont(), kUnbounded);
+      ctx.TextMeasurer().MeasureText(text_, font, kUnbounded);
   const Size padded{
       text_size.width + theme.padding_x * 2.0f,
       text_size.height + theme.padding_y * 2.0f,
@@ -81,11 +85,20 @@ SizeMetrics Button::MeasureCore(const MeasureContext& ctx, Size /*available*/) {
 }
 
 void Button::PaintSelf(IRenderContext& ctx) {
-  static const DefaultStylePainter kFallbackPainter;
-  const IStylePainter& painter =
-      OwnerWindow() != nullptr ? OwnerWindow()->StylePainter()
-                               : static_cast<const IStylePainter&>(kFallbackPainter);
-  painter.PaintButton(ctx, bounds_.LocalRect(), text_, state_, style_override_);
+  const Theme& theme = ctx.CurrentTheme();
+  const Rect local = bounds_.LocalRect();
+  SurfacePainter().PaintControl(ctx, local, state_, style_override_,
+                                ControlVariant::kDefault);
+
+  FontDesc font = theme.DefaultFont();
+  if (style_override_.font_size.has_value()) {
+    font.size = *style_override_.font_size;
+  }
+  const Color text_color =
+      state_.disabled ? theme.text_disabled
+                      : style_override_.foreground.value_or(theme.text_primary);
+  ctx.DrawString(text_, local, font, text_color, TextAlignment::kCenter,
+                 TextAlignment::kCenter, TextOverflow::kEllipsis);
 }
 
 }  // namespace cppaint

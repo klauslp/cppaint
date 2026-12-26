@@ -60,21 +60,24 @@ void ProgressBar::PaintSelf(IRenderContext& ctx) {
   const Rect local = bounds_.LocalRect();
   const float radius = std::min(theme.corner_radius, local.height * 0.5f);
 
-  ctx.FillRoundedRect(local, radius, theme.bg_control);
-  ctx.StrokeRoundedRect(local, radius, theme.border, 1.0f);
+  StyleOverride track_style = style_override_;
+  track_style.corner_radius = radius;
+  SurfacePainter().PaintControl(ctx, local, state_, track_style,
+                                ControlVariant::kInput);
 
   const Rect inner = local.Deflate({1.0f, 1.0f, 1.0f, 1.0f});
   ctx.PushClip(inner);
 
+  const Color bar_color = style_override_.foreground.value_or(theme.accent);
   if (indeterminate_) {
     const float bar_w = std::max(24.0f, inner.width * 0.30f);
     const float x = inner.x - bar_w + phase_ * (inner.width + bar_w);
-    ctx.FillRoundedRect({x, inner.y, bar_w, inner.height}, radius,
-                        theme.accent);
+    SurfacePainter().PaintBarFill(ctx, {x, inner.y, bar_w, inner.height},
+                                  bar_color, radius);
   } else if (value_ > 0.0f) {
     const float fill_w = inner.width * value_;
-    ctx.FillRoundedRect({inner.x, inner.y, fill_w, inner.height}, radius,
-                        theme.accent);
+    SurfacePainter().PaintBarFill(
+        ctx, {inner.x, inner.y, fill_w, inner.height}, bar_color, radius);
   }
 
   ctx.PopClip();

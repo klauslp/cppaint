@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -30,6 +31,7 @@ class IPlatformFactory {
 
   virtual IUiDispatcher& Dispatcher() = 0;
   virtual int RunEventLoop() = 0;
+  virtual void RunModalLoop(const std::function<bool()>& keep_running) = 0;
   virtual void QuitEventLoop(int exit_code = 0) = 0;
 
   // Native system dialogs (mockable for headless tests).

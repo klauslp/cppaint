@@ -1,5 +1,6 @@
 #include "cppaint/core/theme.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <fstream>
@@ -166,6 +167,26 @@ Theme Theme::LoadFromString(std::string_view content, Theme base) {
       const std::string_view unq = Unquote(val);
       if (!unq.empty()) {
         theme.font_family = std::string(unq);
+      }
+    } else if (key == "surface_gloss") {
+      if (auto f = ParseFloat(val)) {
+        theme.surface.gloss_alpha = std::clamp(*f, 0.0f, 1.0f);
+      }
+    } else if (key == "surface_gradient") {
+      if (auto f = ParseFloat(val)) {
+        theme.surface.gradient_strength = std::clamp(*f, 0.0f, 1.0f);
+      }
+    } else if (key == "shadow_alpha") {
+      if (auto f = ParseFloat(val)) {
+        theme.surface.shadow_alpha = std::clamp(*f, 0.0f, 1.0f);
+      }
+    } else if (key == "shadow_offset_y") {
+      if (auto f = ParseFloat(val)) {
+        theme.surface.shadow_offset_y = std::clamp(*f, 0.0f, 24.0f);
+      }
+    } else if (key == "border_width") {
+      if (auto f = ParseFloat(val)) {
+        theme.surface.border_width = std::clamp(*f, 0.0f, 8.0f);
       }
     }
   }

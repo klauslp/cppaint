@@ -2,7 +2,11 @@
 
 namespace cppaint {
 
-Canvas::Canvas(Size preferred_size) : preferred_size_(preferred_size) {}
+Canvas::Canvas() { SetFocusable(true); }
+
+Canvas::Canvas(Size preferred_size) : preferred_size_(preferred_size) {
+  SetFocusable(true);
+}
 
 void Canvas::SetPreferredSize(Size size) {
   if (preferred_size_ == size) {
@@ -10,6 +14,10 @@ void Canvas::SetPreferredSize(Size size) {
   }
   preferred_size_ = size;
   MarkLayoutDirty();
+}
+
+CursorType Canvas::CursorAt(Point local_point) const {
+  return on_cursor_at ? on_cursor_at(local_point) : CursorType::kArrow;
 }
 
 EventResult Canvas::OnMouseDown(const MouseEvent& event) {
@@ -26,6 +34,14 @@ EventResult Canvas::OnMouseUp(const MouseEvent& event) {
 
 EventResult Canvas::OnMouseWheel(const MouseEvent& event) {
   return on_mouse_wheel ? on_mouse_wheel(event) : EventResult::kIgnored;
+}
+
+EventResult Canvas::OnKeyDown(const KeyEvent& event) {
+  return on_key_down ? on_key_down(event) : EventResult::kIgnored;
+}
+
+EventResult Canvas::OnKeyUp(const KeyEvent& event) {
+  return on_key_up ? on_key_up(event) : EventResult::kIgnored;
 }
 
 SizeMetrics Canvas::MeasureCore(const MeasureContext& /*ctx*/,

@@ -40,13 +40,20 @@ class Window : public IWindowEventSink {
 
   void SetTitle(std::string_view title);
   void SetSize(Size size_dip);
+  void SetMinSize(Size min_size_dip);
   Size GetSize() const;
+
+  void Maximize();
+  void Minimize();
+  void Restore();
+  bool IsMaximized() const;
+  void SetAcceptFileDrop(bool accept);
 
   void SetTheme(Theme theme);
   const Theme& CurrentTheme() const { return theme_; }
 
-  void SetStylePainter(std::shared_ptr<IStylePainter> painter);
-  const IStylePainter& StylePainter() const { return *style_painter_; }
+  void SetSurfacePainter(std::shared_ptr<ISurfacePainter> painter);
+  const ISurfacePainter& SurfacePainter() const { return *surface_painter_; }
 
   void SetRoot(Widget* root);
   Widget* Root() const { return root_; }
@@ -76,7 +83,13 @@ class Window : public IWindowEventSink {
              e.alt == alt;
     }
   };
-  void AddShortcut(KeyChord chord, std::function<void()> action);
+  enum class ShortcutScope {
+    kGlobal,              // Fires regardless of focused widget (e.g. Ctrl+S)
+    kWhenNotEditingText,  // Skipped when focused widget WantsTextInput()
+  };
+
+  void AddShortcut(KeyChord chord, std::function<void()> action,
+                   ShortcutScope scope = ShortcutScope::kGlobal);
   void ClearShortcuts();
 
   // Native system dialogs.
@@ -158,6 +171,8 @@ class Window : public IWindowEventSink {
   // Optional callback invoked before mouse-down dispatch (used by popups to
   // auto-dismiss when the user clicks elsewhere in the owner window).
   std::function<void()> on_before_mouse_down;
+  std::function<void(const std::vector<std::filesystem::path>&)>
+      on_files_dropped;
   void OnResize(Size new_size_dip) override;
   void OnPaint() override;
   void OnMouseMove(const MouseEvent& event) override;
@@ -166,11 +181,17 @@ class Window : public IWindowEventSink {
   void OnMouseWheel(const MouseEvent& event) override;
   void OnMouseLeave() override;
   void OnKeyDown(const KeyEvent& event) override;
+  void OnKeyUp(const KeyEvent& event) override;
   void OnTextInput(const TextInputEvent& event) override;
   void OnDpiChanged(float new_dpi_scale) override;
   void OnTimer(uint32_t timer_id) override;
+  void OnFilesDropped(std::vector<std::filesystem::path> files) override;
   bool OnCloseRequested() override;
   void OnDestroyed() override;
+
+ protected:
+  struct NonRegisteringTag {};
+  Window(IPlatformFactory& factory, NonRegisteringTag);
 
  private:
   void EnsureLayout();
@@ -189,6 +210,7 @@ class Window : public IWindowEventSink {
   struct ShortcutEntry {
     KeyChord chord{};
     std::function<void()> action;
+    ShortcutScope scope = ShortcutScope::kGlobal;
   };
   class TooltipContentWidget;
 
@@ -198,8 +220,8 @@ class Window : public IWindowEventSink {
   std::stop_source stop_source_;
 
   Theme theme_ = Theme::Dark();
-  std::shared_ptr<IStylePainter> style_painter_ =
-      std::make_shared<DefaultStylePainter>();
+  std::shared_ptr<ISurfacePainter> surface_painter_ =
+      std::make_shared<DefaultSurfacePainter>();
   Widget* root_ = nullptr;
   Widget* hovered_ = nullptr;
   Widget* captured_ = nullptr;

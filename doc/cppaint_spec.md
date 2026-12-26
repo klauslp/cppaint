@@ -1,4 +1,4 @@
-# cppaint — Technical Specification (v0.2)
+# cppaint — Technical Specification (v1.0)
 
 **cppaint** is a lightweight, modern C++20 GUI framework targeting **Windows** (with an architecture designed for future cross-platform backends). It is *custom-drawn* (self-rendered) in Retained Mode and combines zero external runtime dependencies with a U++-inspired, non-owning widget model.
 
@@ -6,13 +6,13 @@
 * **Language Standard:** C++20 (designed with future C++26 static reflection in mind)
 * **Style Guide:** Google C++ Style Guide (`PascalCase` types and functions, `snake_case_` private members, `kPascalCase` constants/enumerators, `.hpp` headers)
 * **Build System:** CMake (with optional vcpkg manifest for test dependencies)
-* **Platform (v0.1):** Windows 10/11 (Win32, Direct2D, DirectWrite)
+* **Platform (v1.0):** Windows 10/11 (Win32, Direct2D, DirectWrite, WIC)
 
 ---
 
 ## 1. Design Philosophy
 
-1. **Zero external runtime dependencies in v0.1:** Built exclusively on standard C++20 and native Windows APIs (Win32, Direct2D, DirectWrite).
+1. **Zero external runtime dependencies:** Built exclusively on standard C++20 and native Windows APIs (Win32, Direct2D, DirectWrite, WIC, DWM, Shell).
 2. **Non-owning widget tree (U++ model):** Widgets are plain C++ member variables inside the user's window classes. No mandatory `new`/`delete`, `std::unique_ptr`, or custom preprocessors (`moc`).
 3. **Strict OS / UI separation (SOLID / DIP):** Win32 types (`HWND`, `WPARAM`, `LPARAM`) and Direct2D/DirectWrite interfaces (`ID2D1RenderTarget`, `IDWriteTextLayout`) must never leak into `Widget`, layout code, or user code.
 4. **0% CPU when idle:** Strictly event-driven redrawing via dirty flags and `InvalidateRect` (`WM_PAINT`).
@@ -66,11 +66,12 @@ All coordinates and dimensions are expressed in `float` **DIPs**:
 * `Rect { float x = 0.0f; float y = 0.0f; float width = 0.0f; float height = 0.0f; }`
 * `Insets { float left = 0.0f; float top = 0.0f; float right = 0.0f; float bottom = 0.0f; }`
 * `Color { float r = 0.0f; float g = 0.0f; float b = 0.0f; float a = 1.0f; }` (linear/sRGB `0.0f..1.0f`, with `FromRgba8(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255)` helper)
+* `Transform2D { float m11, m12, m21, m22, dx, dy; }` (row-vector 3×2 affine matrix matching Direct2D `Matrix3x2F`, with `Identity`, `Translation`, `Scale`, `Rotation`, `Multiply`, `TransformPoint`)
 * `FontDesc { std::string family; float size = 14.0f; FontWeight weight = FontWeight::kRegular; }`
 
 ### Parent-Relative Coordinates & Transform Stack
 * Each `Widget` stores its arranged `bounds_` in **parent-relative** DIPs.
-* During rendering, `Window` traverses the widget tree and calls `ctx.PushOffset(child.Bounds().Origin())` and optionally `ctx.PushClip(child.Bounds().LocalRect())` (balanced with `PopOffset()` / `PopClip()`).
+* During rendering, `Window` traverses the widget tree and calls `ctx.PushOffset(child.Bounds().Origin())` and optionally `ctx.PushClip(child.Bounds().LocalRect())` (balanced with `PopOffset()` / `PopClip()`). Internally `PushOffset`/`PopOffset` delegate to a unified 3×2 affine `PushTransform`/`PopTransform` stack so `Canvas` can apply rotation, scale, and pivot transforms seamlessly.
 * Every widget paints in its own local coordinate space `(0, 0) .. (width, height)`. This makes scrolling containers (`ScrollView`) and nested layouts O(1) to offset without re-arranging subtrees.
 * Coordinate conversion helpers:
   * `Widget::LocalToWindow(Point local) const` walks up `parent_` summing origins.
@@ -157,9 +158,10 @@ A dropdown near the bottom of a window must **never** be clipped to the parent w
 
 ## 7. Rendering & Device-Lost Handling
 
-* `IRenderContext` provides high-level 2D primitives in DIPs: `Clear`, `FillRect`, `FillRoundedRect`, `StrokeRect`, `StrokeRoundedRect`, `FillEllipse`, `StrokeEllipse`, `DrawLine`, `DrawPolyline`, `DrawString`, `PushOffset`/`PopOffset`, `PushClip`/`PopClip`.
-* Widgets never hold raw Direct2D brushes or render targets. `Direct2DRenderContext` owns and caches device-dependent resources (e.g., solid color brushes by `Color`) internally.
-* When `EndDraw()` returns `D2DERR_RECREATE_TARGET`, `Direct2DRenderContext` discards and recreates its render target and cached brushes transparently, then triggers a full repaint. DirectWrite text formats/layouts are device-independent and survive target recreation.
+* `IRenderContext` provides high-level 2D primitives in DIPs: `Clear`, `FillRect`, `FillRoundedRect`, `FillRoundedRectGradient`, `StrokeRect`, `StrokeRoundedRect`, `FillEllipse`, `StrokeEllipse`, `FillPolygon`, `DrawLine`, `DrawPolyline` (with optional `LineStyle::kSolid` / `kDashed`), `DrawString` (with `TextOverflow::kWrap` / `kClip` / `kEllipsis`), bitmap operations (`CreateBitmap`, `UpdateBitmap`, `UpdateBitmapRegion`, `DestroyBitmap`, `DrawBitmap` with nearest-neighbor or linear filtering), `PushOffset`/`PopOffset`, `PushTransform`/`PopTransform`, and `PushClip`/`PopClip`.
+* Widgets never hold raw Direct2D brushes, bitmaps, or render targets. `Direct2DRenderContext` owns and caches device-dependent resources (solid color brushes, dashed `ID2D1StrokeStyle`, and GPU bitmaps converted to premultiplied `BGRA8`) internally, keeping a CPU shadow buffer per bitmap so `D2DERR_RECREATE_TARGET` recovery is transparent.
+* When `EndDraw()` returns `D2DERR_RECREATE_TARGET`, `Direct2DRenderContext` discards and recreates its render target, cached brushes, and GPU bitmaps transparently, then triggers a full repaint. DirectWrite text formats/layouts are device-independent and survive target recreation.
+* Platform image decoding (`LoadImageFromFile` returning straight `RGBA8` `ImageData`) is backed by Windows Imaging Component (WIC) with zero external runtime dependencies.
 
 ---
 
@@ -168,7 +170,10 @@ A dropdown near the bottom of a window must **never** be clipped to the parent w
 * **Semantic `Theme` struct from v0.1:** Widgets never hardcode colors or pixel constants; they read semantic tokens from `Theme` (`bg_window`, `bg_control`, `bg_hover`, `bg_pressed`, `border`, `accent`, `text_primary`, `text_disabled`, `corner_radius`, `padding_x`, `padding_y`, `font_size`, `font_family`).
 * **State-driven rendering:** Each widget maintains a `WidgetState` (`hovered`, `pressed`, `focused`, `disabled`).
 * **Live theme switching:** `Window::SetTheme(Theme)` invalidates both layout and paint across the tree so font size or padding changes immediately reflow the UI.
-* **Planned extensions (v0.2+):** Per-widget `std::optional` style overrides, pluggable `IStylePainter` (separating behavior from visual look), and loading themes from JSON/TOML with hot-reload.
+* **3-layer SOLID surface architecture (v1.0):**
+  * **`Theme::SurfaceTokens` (data):** `gloss_alpha` (`surface_gloss`), `gradient_strength` (`surface_gradient`), `shadow_alpha`, `shadow_offset_y`, and `border_width` — all defaulting to flat `0.0f` / `1.0f` and loadable from TOML-style `.theme` files (`Theme::LoadFromString` / `LoadFromFile`).
+  * **Per-widget `StyleOverride`:** Optional `background`, `foreground`, `border`, `corner_radius`, and `font_size` overrides falling back to the active `Theme`.
+  * **Slim `ISurfacePainter` strategy:** `PaintControl` (with `ControlVariant::{kDefault, kInput, kTab}`), `PaintCard`, and `PaintBarFill`, injected via `Window::SetSurfacePainter(...)` and used by `Button`, `Label` cards, `ToggleButton`, `ComboBox`, `ColorPicker`, `TextBox`, `ProgressBar`, `Slider`, `TabBar`, and `TabControl`.
 
 ---
 
@@ -282,7 +287,13 @@ cppaint/
 │   │   └── main.cpp
 │   ├── grid_and_styling/
 │   │   └── main.cpp
-│   └── dining_philosophers/
+│   ├── dining_philosophers/
+│   │   └── main.cpp
+│   ├── menus_and_tabs/
+│   │   └── main.cpp
+│   ├── desktop_essentials/
+│   │   └── main.cpp
+│   └── editor_workbench/
 │       └── main.cpp
 └── tests/                  # Headless unit tests (layout, hit-testing, tree lifetime)
 ```
@@ -306,8 +317,16 @@ To keep the initial codebase small and maintainable, the following are intention
 * **v0.3 — Architecture & Async (MVC / MVVM / Coroutines):** `Observable<T>`, `Command`, `AsyncCommand`, `BindingScope`, C++20 `Task<T>` + `ResumeOnUiThread()` / `RunAsync()` with `std::stop_token` cancellation, and `examples/mvvm_counter`.
 * **v0.4 — Text Editing & Unclipped Popups:** `TextBox` (caret, selection, clipboard via `ITextLayout` hit-testing), `ComboBox`, tooltips, and context menus via unclipped `WS_POPUP` windows with monitor-edge clamping.
 * **v0.5 — DataGrid & CRUD:** `DataGrid` (virtualized visible-row rendering, `IDataGridModel`, inline cell editing, column sorting/resizing, and CRUD callbacks) and `examples/data_grid_crud`.
-* **v0.6 — Advanced Layouts & Styling:** `Grid` layout, `IStylePainter` abstraction, per-widget `std::optional` style overrides, and external JSON/TOML theme files with hot-reload.
+* **v0.6 — Advanced Layouts & Styling:** `Grid` layout, pluggable surface painter abstraction (replaced by `ISurfacePainter` in v1.0), per-widget `std::optional` style overrides, and external JSON/TOML theme files with hot-reload.
 * **v0.7 — Custom 2D Canvas & Concurrency Demo:** `Canvas` widget (`on_paint`, `on_mouse_*` callbacks with automatic clipping), extended `IRenderContext` vector primitives (`FillEllipse`, `StrokeEllipse`, `DrawPolyline`), and a multi-threaded graphical Dining Philosophers example (`examples/dining_philosophers`) exercising `std::jthread`, `std::stop_token`, and `Window::Post()`.
 * **v0.8 — Desktop Shell Controls & Polish:** Reusable `ScrollbarController` with interactive `DataGrid` thumb drag, track page-scroll, and `PageUp`/`PageDown`/`Home`/`End` navigation; `TextOverflow` (`kWrap`/`kClip`/`kEllipsis`) single-line ellipsis trimming in DirectWrite; `MenuBar` (with richer `MenuItem` separators, checkable/disabled items, shortcuts, and hover-switching); `TabControl`; `Application::ExecutableDir()` / `ResolveResourcePath()`; and `examples/menus_and_tabs`.
 * **v0.9 — Desktop Essentials & Reliability:** Fix `ContextMenu`/`MenuBar` deferred action lifetime (Issue #6), native system dialogs (`MessageBox`, `FileDialog` Open/Save/Folder via `IPlatformFactory`), UI-thread `Window::SetTimer`/`KillTimer`, global keyboard shortcuts (`Window::AddShortcut`), automatic Windows 11 Dark Title Bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`), `ProgressBar`, `RadioButton`, `Tooltip`, and `examples/desktop_essentials`.
-* **v1.0 — Rich Media, Trees & Modal Dialogs (Planned):** WIC/Direct2D `Image` & `ImageView`, hierarchical `TreeView`, custom modal `Dialog::ShowModal(Window& owner)`, drag-and-drop files (`WM_DROPFILES`), and window state controls (`SetMinSize`, `Maximize`, `Minimize`).
+* **v1.0 — Rich Media, Trees, Editor Controls & Modal Dialogs:**
+  * 2D rendering upgrades: `Transform2D` with unified `PushTransform`/`PopTransform` stack, `LineStyle::kDashed`, `FillPolygon`, bitmap/pixelbuffer APIs (`BitmapHandle`, `PixelFormat`, `BitmapInterpolation`, `CreateBitmap`/`UpdateBitmap`/`UpdateBitmapRegion`/`DestroyBitmap`/`DrawBitmap`) with CPU shadow-buffer device-lost recovery, WIC `ImageData`/`LoadImageFromFile`, and `ImageView` widget.
+  * Input & windowing upgrades: `CursorType::kCrosshair`/`kMove`, `MouseEvent::click_count` (double-click via `CS_DBLCLKS`), `Widget::WantsTextInput()`/`OnKeyUp()`, focusable `Canvas` with `on_key_down`/`on_key_up`/`on_cursor_at`, `ShortcutScope` (`kGlobal` vs `kWhenNotEditingText`), `Window::SetMinSize`, `Maximize`/`Minimize`/`Restore`/`IsMaximized`, `SetAcceptFileDrop`/`on_files_dropped` (`WM_DROPFILES`), and `IPlatformFactory::RunModalLoop`.
+  * Editor widgets & dialogs: collapsible `Splitter` (hides handle and gives visible pane 100% bounds while preserving `ratio_`, with automatic per-pane clipping), opt-in `Widget::SetClipChildren(bool)`, deferred popup teardown/callback safety for `ComboBox` and `ColorPicker`, pure header-only `TabBar`, `ToggleButton`, virtualized `TreeView` backed by `ITreeModel` (zero per-node widgets), unclipped `WS_POPUP` `ColorPicker` (presets + RGB(A) sliders), custom modal `Dialog::ShowModal(Window& owner)` / `EndDialog`, and `examples/editor_workbench`.
+  * Surface styling architecture: `Theme::SurfaceTokens` (`surface_gloss`, `surface_gradient`, `shadow_alpha`, `shadow_offset_y`, `border_width`, all defaulting to flat `0.0f` / `1.0f`), `IRenderContext::FillRoundedRectGradient` (`ID2D1LinearGradientBrush`), and a single slim `ISurfacePainter` (`PaintControl` with `ControlVariant`, `PaintCard`, `PaintBarFill`) replacing `IStylePainter` across `Button`, `Label`, `ToggleButton`, `ComboBox`, `ColorPicker`, `TextBox`, `ProgressBar`, `Slider`, `TabBar`, and `TabControl`.
+  * *Conscious non-goal:* Undo/Redo history stacks remain in application code (e.g., built on `cppaint::Command`) rather than being baked into the GUI library.
+* **v1.1 — Multi-line TextArea & Wide Data Tables (Planned):**
+  * Multi-line `TextArea` control: virtualized visible-line rendering (reusing `ScrollbarController`), vertical and horizontal scrolling, caret navigation, multi-line mouse/keyboard selection and clipboard (`Ctrl+A`/`C`/`X`/`V`), `Enter`/`Backspace`/`Delete`/`Tab` indentation, `WantsTextInput() == true`, optional line-number gutter, read-only mode (for live scrollable logs), and a pluggable `ISyntaxHighlighter` interface (OCP — keeping language-specific syntax coloring outside `cppaint`).
+  * Horizontal scrolling in `DataGrid` for wide tables (e.g., `pandas.DataFrame` datasets with many columns).

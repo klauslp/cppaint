@@ -28,11 +28,18 @@ class Win32PlatformWindow : public IPlatformWindow {
 
   void SetTitle(std::string_view title) override;
   void SetSize(Size size_dip) override;
+  void SetMinSize(Size min_size_dip) override;
   Size GetSize() const override;
 
   void Show() override;
   void Hide() override;
   void Close() override;
+  void Maximize() override;
+  void Minimize() override;
+  void Restore() override;
+  bool IsMaximized() const override;
+  void SetEnabled(bool enabled) override;
+  void SetAcceptFileDrop(bool accept) override;
 
   void Invalidate() override;
   void SetCapture() override;
@@ -58,14 +65,16 @@ class Win32PlatformWindow : public IPlatformWindow {
   static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam,
                                         LPARAM lparam);
   LRESULT HandleMessage(UINT msg, WPARAM wparam, LPARAM lparam);
-  MouseEvent MakeMouseEvent(WPARAM wparam, LPARAM lparam,
-                            MouseButton button) const;
+  MouseEvent MakeMouseEvent(WPARAM wparam, LPARAM lparam, MouseButton button,
+                            int click_count = 1) const;
+  KeyEvent MakeKeyEvent(WPARAM wparam, LPARAM lparam) const;
   void UpdateDpiFromWindow();
 
   IWindowEventSink& sink_;
   HWND hwnd_ = nullptr;
   float dpi_ = 96.0f;
   Size client_size_dip_{};
+  Size min_size_dip_{};
   bool tracking_mouse_leave_ = false;
   bool initialized_ = false;
   bool destroying_ = false;

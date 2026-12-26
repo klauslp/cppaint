@@ -1,7 +1,6 @@
 #pragma once
 
 #include <optional>
-#include <string_view>
 
 #include "cppaint/core/geometry.hpp"
 #include "cppaint/render/render_context.hpp"
@@ -10,8 +9,8 @@ namespace cppaint {
 
 struct WidgetState;
 
-// Per-widget optional style overrides (v0.6). Any unset field falls back to
-// the active Theme token.
+// Per-widget optional style overrides. Any unset field falls back to the active
+// Theme token.
 struct StyleOverride {
   std::optional<Color> background;
   std::optional<Color> foreground;
@@ -22,31 +21,43 @@ struct StyleOverride {
   bool operator==(const StyleOverride&) const = default;
 };
 
-// Pluggable rendering strategy separating widget behavior from visual look
-// (SOLID / OCP).
-class IStylePainter {
- public:
-  virtual ~IStylePainter() = default;
-
-  virtual void PaintButton(IRenderContext& ctx, Rect local,
-                           std::string_view text, const WidgetState& state,
-                           const StyleOverride& style) const = 0;
-
-  virtual void PaintLabel(IRenderContext& ctx, Rect local,
-                          std::string_view text, TextAlignment align,
-                          const WidgetState& state,
-                          const StyleOverride& style) const = 0;
+enum class ControlVariant {
+  kDefault,  // Interactive controls: Button, ToggleButton, ComboBox, ColorPicker
+  kInput,    // Recessed/flat inputs & tracks: TextBox, ProgressBar track
+  kTab,      // Tab headers: TabBar, TabControl
 };
 
-class DefaultStylePainter : public IStylePainter {
+// Slim, widget-agnostic surface rendering strategy (SOLID: SRP / OCP / ISP / DIP).
+// Widgets draw their own content (text, icons, chevrons) and delegate surface
+// chrome (shadow, gradient, gloss, border) to ISurfacePainter.
+class ISurfacePainter {
  public:
-  void PaintButton(IRenderContext& ctx, Rect local, std::string_view text,
-                   const WidgetState& state,
-                   const StyleOverride& style) const override;
+  virtual ~ISurfacePainter() = default;
 
-  void PaintLabel(IRenderContext& ctx, Rect local, std::string_view text,
-                  TextAlignment align, const WidgetState& state,
-                  const StyleOverride& style) const override;
+  virtual void PaintControl(
+      IRenderContext& ctx, Rect local, const WidgetState& state,
+      const StyleOverride& style,
+      ControlVariant variant = ControlVariant::kDefault) const = 0;
+
+  virtual void PaintCard(IRenderContext& ctx, Rect local,
+                         const StyleOverride& style) const = 0;
+
+  virtual void PaintBarFill(IRenderContext& ctx, Rect local, Color base_color,
+                            float radius) const = 0;
+};
+
+class DefaultSurfacePainter : public ISurfacePainter {
+ public:
+  void PaintControl(
+      IRenderContext& ctx, Rect local, const WidgetState& state,
+      const StyleOverride& style,
+      ControlVariant variant = ControlVariant::kDefault) const override;
+
+  void PaintCard(IRenderContext& ctx, Rect local,
+                 const StyleOverride& style) const override;
+
+  void PaintBarFill(IRenderContext& ctx, Rect local, Color base_color,
+                    float radius) const override;
 };
 
 }  // namespace cppaint

@@ -355,10 +355,8 @@ void TextBox::PaintSelf(IRenderContext& ctx) {
   const Theme& theme = ctx.CurrentTheme();
   const Rect local = bounds_.LocalRect();
 
-  ctx.FillRoundedRect(local, theme.corner_radius, theme.bg_control);
-  ctx.StrokeRoundedRect(local, theme.corner_radius,
-                        state_.focused ? theme.accent : theme.border,
-                        state_.focused ? 1.5f : 1.0f);
+  SurfacePainter().PaintControl(ctx, local, state_, style_override_,
+                                ControlVariant::kInput);
 
   const Rect inner = local.Deflate({kHorizontalPadding, 2.0f,
                                     kHorizontalPadding, 2.0f});

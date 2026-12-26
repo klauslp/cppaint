@@ -1,4 +1,4 @@
-# cppaint — Complete API Reference (v0.9)
+# cppaint — Complete API Reference (v1.0)
 
 > **Purpose:** This document is a self-contained reference for human developers and AI coding agents. It contains every public header, type, method, callback, and usage rule needed to build full **cppaint** applications without inspecting the library's `src/` files.
 
@@ -59,6 +59,19 @@ enum class Alignment   { kStart, kCenter, kEnd, kStretch };
 enum class FontWeight  { kRegular, kMedium, kSemiBold, kBold };
 struct FontDesc        { std::string family = "Segoe UI"; float size = 14.0f; FontWeight weight = FontWeight::kRegular; };
 struct SizeMetrics     { Size min; Size preferred; Size max; };
+
+// Row-vector 3x2 affine 2D transform matching Direct2D's Matrix3x2F:
+//   x' = x * m11 + y * m21 + dx
+//   y' = x * m12 + y * m22 + dy
+struct Transform2D {
+  float m11 = 1, m12 = 0, m21 = 0, m22 = 1, dx = 0, dy = 0;
+  static constexpr Transform2D Identity();
+  static constexpr Transform2D Translation(float x, float y);
+  static constexpr Transform2D Scale(float sx, float sy);
+  static Transform2D Rotation(float radians);
+  constexpr Transform2D Multiply(const Transform2D& rhs) const;
+  constexpr Point TransformPoint(Point p) const;
+};
 ```
 
 ---
@@ -68,13 +81,14 @@ struct SizeMetrics     { Size min; Size preferred; Size max; };
 ```cpp
 enum class EventResult { kIgnored, kHandled };
 enum class MouseButton { kNone, kLeft, kRight, kMiddle };
-enum class CursorType  { kArrow, kHand, kIBeam, kSizeHorizontal, kSizeVertical };
+enum class CursorType  { kArrow, kHand, kIBeam, kSizeHorizontal, kSizeVertical, kCrosshair, kMove };
 
 struct MouseEvent {
   Point position{};
   MouseButton button = MouseButton::kNone;
   bool shift = false, ctrl = false, alt = false;
   float wheel_delta = 0.0f;
+  int click_count = 1;  // 2 on double-click (WM_LBUTTONDBLCLK / WM_RBUTTONDBLCLK)
 };
 
 struct KeyEvent {
@@ -108,9 +122,11 @@ Create one `Application` instance in `main()` before creating any `Window`.
 
 ### `Window` (`cppaint/widgets/window.hpp`)
 * `SetTitle(std::string_view)`
-* `SetSize(Size size_dip)` / `Size GetSize() const`
+* `SetSize(Size size_dip)` / `SetMinSize(Size min_size_dip)` / `Size GetSize() const`
+* `Maximize()` / `Minimize()` / `Restore()` / `bool IsMaximized() const`
+* `SetAcceptFileDrop(bool accept)` + `on_files_dropped(const std::vector<std::filesystem::path>&)`
 * `SetTheme(Theme)` / `const Theme& CurrentTheme() const`
-* `SetStylePainter(std::shared_ptr<IStylePainter>)` / `const IStylePainter& StylePainter() const`
+* `SetSurfacePainter(std::shared_ptr<ISurfacePainter>)` / `const ISurfacePainter& SurfacePainter() const`
 * `SetRoot(Widget* root)` / `Widget* Root() const`
 * `SetFocus(Widget*)` / `Widget* FocusedWidget() const` / `FocusNext(bool reverse = false)`
 * `Show()` / `Hide()` / `Close()`
@@ -119,8 +135,10 @@ Create one `Application` instance in `main()` before creating any `Window`.
   * `uint32_t SetInterval(uint32_t interval_ms, std::function<void()> callback)`
   * `uint32_t SetTimeout(uint32_t delay_ms, std::function<void()> callback)`
   * `void ClearTimer(uint32_t timer_id)`
-* **Global Shortcuts:**
-  * `AddShortcut(Window::KeyChord{.key_code = 'R', .ctrl = true}, std::function<void()>)` / `ClearShortcuts()`
+* **Keyboard Shortcuts:**
+  * `ShortcutScope::kGlobal` (fires regardless of focus, e.g. `Ctrl+S`) or `ShortcutScope::kWhenNotEditingText` (skipped when focused widget returns `WantsTextInput() == true`, e.g. `Space`/`R` tool shortcuts)
+  * `AddShortcut(Window::KeyChord{.key_code = 'R', .ctrl = true}, std::function<void()>, ShortcutScope = kGlobal)` / `ClearShortcuts()`
+* **Key dispatch priority:** (1) `kGlobal` shortcuts, (2) `Tab`/`Shift+Tab`, (3) focused widget `OnKeyDown` (with bubbling), (4) `kWhenNotEditingText` shortcuts if `!focused->WantsTextInput()`.
 * **Native System Dialogs (`cppaint/platform/dialogs.hpp`):**
   * `ShowMessageBox(title, message, MessageBoxButtons, MessageBoxIcon) -> MessageBoxResult`
   * `OpenFileDialog(title, filters) -> std::optional<std::filesystem::path>`
@@ -143,11 +161,13 @@ All controls and layouts inherit from `Widget` (non-copyable, non-movable):
 * `SetVisible(bool)` / `IsVisible() const`
 * `SetEnabled(bool)` / `IsEnabled() const`
 * `SetFocusable(bool)` / `IsFocusable() const`
+* `SetClipChildren(bool)` / `ClipChildren() const` (default `false`; opt-in clipping of child widgets to this widget's local bounds)
 * `SetStyleOverride(StyleOverride)` / `Style() const`
 * `SetTooltip(std::string)` / `Tooltip() const` (automatic unclipped `WS_POPUP` hover tooltip after 450 ms)
+* `WantsTextInput() const -> bool` (default `false`; `TextBox` overrides to `true` so single-key shortcuts stay focus-safe)
 * `State() const -> const WidgetState&` (`hovered`, `pressed`, `focused`, `disabled`)
 * `MarkLayoutDirty()` / `MarkPaintDirty()`
-* Virtual hooks for custom subclasses: `MeasureCore(ctx, available)`, `Arrange(bounds)`, `PaintSelf(ctx)`, `CursorAt(local_pt)`, `OnMouseDown/Move/Up/Wheel`, `OnKeyDown`, `OnTextInput`, `OnFocusGained/Lost`.
+* Virtual hooks for custom subclasses: `MeasureCore(ctx, available)`, `Arrange(bounds)`, `PaintSelf(ctx)`, `CursorAt(local_pt)`, `OnMouseDown/Move/Up/Wheel`, `OnKeyDown`, `OnKeyUp`, `OnTextInput`, `OnFocusGained/Lost`.
 
 ---
 
@@ -191,6 +211,8 @@ struct GridItem {
 * `SetPanes(Widget& first, Widget& second)`
 * `SetRatio(float)` (0.05..0.95) / `SetMinPaneSize(float)`
 * Draggable divider handle with automatic ↔ / ↕ resize cursor.
+* **Automatic pane clipping:** Each visible pane is clipped to its own local bounds so wide child layouts cannot bleed across the divider.
+* **Collapsible panes:** Hiding either pane via `SetVisible(false)` automatically hides the divider handle and gives the visible pane 100% of the available bounds while preserving `ratio_`.
 
 ---
 
@@ -208,8 +230,14 @@ struct GridItem {
 | `ComboBox` | `cppaint/widgets/combo_box.hpp` | `SetItems`, `SetSelectedIndex`, `SelectedIndex`, `SelectedText`, `OpenPopup`, `ClosePopup` (unclipped `WS_POPUP`) | `on_selection_changed(size_t)` |
 | `ContextMenu` | `cppaint/widgets/context_menu.hpp` | `AddItem(label, cb)`, `AddItem(MenuItem)`, `AddSeparator`, `SetItems`, `Clear`, `ShowAt(Window&, Point)`, `Close` (`MenuItem` supports `shortcut`, `separator`, `enabled`, `checkable`, `checked`) | per-item `on_click()`, `on_closed()` |
 | `MenuBar` | `cppaint/widgets/menu_bar.hpp` | `AddMenu(title, std::vector<MenuItem>)`, `SetMenuItems`, `OpenMenu`, `CloseMenu`, `OpenMenuIndex` (unclipped `WS_POPUP` dropdowns + hover-switching) | per-item `on_click()` |
+| `TabBar` | `cppaint/widgets/tab_bar.hpp` | Pure header-only strip (no content ownership): `AddTab`, `RemoveTab`, `ClearTabs`, `TabCount`, `SetSelectedIndex`, `SelectedIndex` (`Left`/`Right` keyboard nav) | `on_tab_changed(size_t)` |
 | `TabControl` | `cppaint/widgets/tab_control.hpp` | `AddTab(title, Widget&)`, `RemoveTab`, `TabCount`, `SetSelectedIndex`, `SelectedIndex` (`Left`/`Right` keyboard nav, hides inactive tabs) | `on_tab_changed(size_t)` |
-| `Canvas` | `cppaint/widgets/canvas.hpp` | `SetPreferredSize`, `Redraw` (auto-clipped 2D surface) | `on_paint(IRenderContext&, Rect)`, `on_mouse_down/move/up/wheel` |
+| `ToggleButton` | `cppaint/widgets/toggle_button.hpp` | `SetText`, `Text`, `SetToggled`, `IsToggled` (accent-highlighted sticky button; Space/Enter toggles) | `on_toggled(bool)` |
+| `ColorPicker` | `cppaint/widgets/color_picker.hpp` | `SetColor`, `ColorValue`, `SetShowAlpha`, `ShowAlpha`, `OpenPopup`, `ClosePopup`, `IsPopupOpen` (swatch button + unclipped `WS_POPUP` palette with 16 presets and RGB(A) sliders) | `on_color_changed(Color)` |
+| `ImageView` | `cppaint/widgets/image_view.hpp` | `SetImage(ImageData)`, `ClearImage`, `Image`, `SetInterpolation(BitmapInterpolation)`, `SetPreserveAspectRatio(bool)` | — |
+| `TreeView` | `cppaint/widgets/tree_view.hpp` | Virtualized hierarchy backed by `ITreeModel` (`TreeNodeId = uint64_t`): `SetModel`, `NotifyDataChanged`, `SetExpanded`, `IsExpanded`, `ExpandAll`, `CollapseAll`, `SelectNode`, `SelectedNode` (`Up`/`Down`/`Left`/`Right`/`Home`/`End`/`PageUp`/`PageDown`/`Enter`) | `on_selection_changed(std::optional<TreeNodeId>)`, `on_node_activated(TreeNodeId)` |
+| `Dialog` | `cppaint/widgets/dialog.hpp` | Custom modal `Window` subclass (`DialogResult::{kNone, kOk, kCancel}`): `ShowModal(Window& owner) -> int`, `EndDialog(int\|DialogResult)`, `Result`, `IsModalOpen` | — |
+| `Canvas` | `cppaint/widgets/canvas.hpp` | `SetPreferredSize`, `Redraw` (auto-clipped 2D surface, focusable by default) | `on_paint(IRenderContext&, Rect)`, `on_mouse_down/move/up/wheel`, `on_key_down/up`, `on_cursor_at(Point)` |
 
 ---
 
@@ -255,20 +283,41 @@ class IDataGridModel {
   * `Theme::LoadFromString(std::string_view, Theme base = Theme::Dark())`
   * `Theme::LoadFromFile(std::filesystem::path, Theme base = Theme::Dark())`
 * Tokens: `bg_window`, `bg_control`, `bg_hover`, `bg_pressed`, `border`, `accent`, `text_primary`, `text_disabled`, `corner_radius`, `padding_x`, `padding_y`, `font_size`, `font_family`.
+* `SurfaceTokens` (`theme.surface`, all defaulting to flat): `gloss_alpha = 0.0f` (`surface_gloss`), `gradient_strength = 0.0f` (`surface_gradient`), `shadow_alpha = 0.0f` (`shadow_alpha`), `shadow_offset_y = 2.0f` (`shadow_offset_y`), `border_width = 1.0f` (`border_width`).
 
-### `StyleOverride` & `IStylePainter` (`cppaint/core/style.hpp`)
+### `StyleOverride` & `ISurfacePainter` (`cppaint/core/style.hpp`)
 * `widget.SetStyleOverride({.background = ..., .foreground = ..., .border = ..., .corner_radius = ..., .font_size = ...});`
-* Subclass `IStylePainter` (or `DefaultStylePainter`) and call `window.SetStylePainter(std::make_shared<MyPainter>())`.
+* `ControlVariant`: `kDefault` (interactive controls), `kInput` (recessed/flat inputs & tracks), `kTab` (tab headers).
+* Slim `ISurfacePainter` interface:
+  * `PaintControl(ctx, local, state, style, variant = ControlVariant::kDefault)` — used by `Button`, `ToggleButton`, `ComboBox`, `ColorPicker`, `TextBox`, `ProgressBar` track, `Slider` thumb, `TabBar`, `TabControl`.
+  * `PaintCard(ctx, local, style)` — used by `Label` when `style.background` is set.
+  * `PaintBarFill(ctx, local, base_color, radius)` — used by `ProgressBar` fill and `Slider` active track.
+* Subclass `ISurfacePainter` (or `DefaultSurfacePainter`) and call `window.SetSurfacePainter(std::make_shared<MyPainter>())`.
 
 ### `IRenderContext` 2D Primitives (`cppaint/render/render_context.hpp`)
+* `LineStyle`: `kSolid`, `kDashed`
+* `BitmapInterpolation`: `kNearestNeighbor`, `kLinear`
+* `PixelFormat`: `kRgba8Straight`, `kRgba8Premultiplied`
+* `BitmapHandle`: `{ uint64_t id; bool IsValid() const; }`
 * `Clear(Color)`
-* `FillRect(Rect, Color)` / `StrokeRect(Rect, Color, float width = 1.0f)`
-* `FillRoundedRect(Rect, float radius, Color)` / `StrokeRoundedRect(Rect, float radius, Color, float width = 1.0f)`
+* `FillRect(Rect, Color)` / `StrokeRect(Rect, Color, float width = 1.0f, LineStyle = kSolid)`
+* `FillRoundedRect(Rect, float radius, Color)` / `FillRoundedRectGradient(Rect, float radius, Color top, Color bottom)` / `StrokeRoundedRect(Rect, float radius, Color, float width = 1.0f)`
 * `FillEllipse(Point center, float rx, float ry, Color)` / `StrokeEllipse(Point center, float rx, float ry, Color, float width = 1.0f)`
-* `DrawLine(Point from, Point to, Color, float width = 1.0f)`
-* `DrawPolyline(std::span<const Point>, Color, float width = 1.0f)`
+* `FillPolygon(std::span<const Point>, Color)`
+* `DrawLine(Point from, Point to, Color, float width = 1.0f, LineStyle = kSolid)`
+* `DrawPolyline(std::span<const Point>, Color, float width = 1.0f, LineStyle = kSolid)`
 * `DrawString(std::string_view, Rect, FontDesc, Color, TextAlignment h, TextAlignment v, TextOverflow overflow = TextOverflow::kWrap)` (`TextOverflow`: `kWrap`, `kClip`, `kEllipsis`)
-* `PushOffset(Point)` / `PopOffset()`, `PushClip(Rect)` / `PopClip()`
+* Bitmaps (preserved across `D2DERR_RECREATE_TARGET` device-lost events):
+  * `CreateBitmap(int w, int h, std::span<const uint8_t> rgba8, PixelFormat = kRgba8Straight) -> BitmapHandle`
+  * `UpdateBitmap(BitmapHandle, std::span<const uint8_t> rgba8, PixelFormat = kRgba8Straight)`
+  * `UpdateBitmapRegion(BitmapHandle, int x, int y, int w, int h, std::span<const uint8_t> rgba8, PixelFormat = kRgba8Straight)`
+  * `DestroyBitmap(BitmapHandle)`
+  * `DrawBitmap(BitmapHandle, Rect dst_dip, std::optional<Rect> src_px = std::nullopt, float opacity = 1.0f, BitmapInterpolation = kNearestNeighbor)`
+* Transform & clip stack: `PushOffset(Point)` / `PopOffset()`, `PushTransform(const Transform2D&)` / `PopTransform()`, `PushClip(Rect)` / `PopClip()`
+
+### Image Loading (`cppaint/core/image.hpp`)
+* `ImageData { int width; int height; std::vector<uint8_t> rgba8; bool IsValid() const; }`
+* `std::optional<ImageData> LoadImageFromFile(const std::filesystem::path& path)` — decodes PNG/JPEG/BMP/GIF/TIFF via WIC (zero external runtime dependencies).
 
 ---
 

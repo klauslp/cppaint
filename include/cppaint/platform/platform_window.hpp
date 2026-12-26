@@ -1,6 +1,8 @@
 #pragma once
 
+#include <filesystem>
 #include <string_view>
+#include <vector>
 
 #include "cppaint/core/events.hpp"
 #include "cppaint/core/geometry.hpp"
@@ -21,9 +23,11 @@ class IWindowEventSink {
   virtual void OnMouseWheel(const MouseEvent& event) = 0;
   virtual void OnMouseLeave() = 0;
   virtual void OnKeyDown(const KeyEvent& event) = 0;
+  virtual void OnKeyUp(const KeyEvent& event) = 0;
   virtual void OnTextInput(const TextInputEvent& event) = 0;
   virtual void OnDpiChanged(float new_dpi_scale) = 0;
   virtual void OnTimer(uint32_t timer_id) = 0;
+  virtual void OnFilesDropped(std::vector<std::filesystem::path> files) = 0;
   virtual bool OnCloseRequested() = 0;
   virtual void OnDestroyed() = 0;
 };
@@ -34,11 +38,18 @@ class IPlatformWindow {
 
   virtual void SetTitle(std::string_view title) = 0;
   virtual void SetSize(Size size_dip) = 0;
+  virtual void SetMinSize(Size min_size_dip) = 0;
   virtual Size GetSize() const = 0;
 
   virtual void Show() = 0;
   virtual void Hide() = 0;
   virtual void Close() = 0;
+  virtual void Maximize() = 0;
+  virtual void Minimize() = 0;
+  virtual void Restore() = 0;
+  virtual bool IsMaximized() const = 0;
+  virtual void SetEnabled(bool enabled) = 0;
+  virtual void SetAcceptFileDrop(bool accept) = 0;
 
   virtual void Invalidate() = 0;
   virtual void SetCapture() = 0;

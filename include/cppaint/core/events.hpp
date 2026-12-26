@@ -24,6 +24,8 @@ enum class CursorType {
   kIBeam,
   kSizeHorizontal,
   kSizeVertical,
+  kCrosshair,
+  kMove,
 };
 
 struct MouseEvent {
@@ -33,6 +35,7 @@ struct MouseEvent {
   bool ctrl = false;
   bool alt = false;
   float wheel_delta = 0.0f;
+  int click_count = 1;
 };
 
 struct KeyEvent {

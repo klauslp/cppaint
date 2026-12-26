@@ -129,7 +129,8 @@ void Slider::PaintSelf(IRenderContext& ctx) {
   // Active filled portion.
   if (fill_w > 0.0f) {
     const Rect active_rect{half_thumb, track_y, fill_w, kTrackHeight};
-    ctx.FillRoundedRect(active_rect, kTrackHeight * 0.5f, theme.accent);
+    SurfacePainter().PaintBarFill(ctx, active_rect, theme.accent,
+                                  kTrackHeight * 0.5f);
   }
 
   // Thumb handle.
@@ -137,19 +138,13 @@ void Slider::PaintSelf(IRenderContext& ctx) {
   const float thumb_y = (local.height - kThumbSize) * 0.5f;
   const Rect thumb_rect{thumb_x, thumb_y, kThumbSize, kThumbSize};
 
-  Color thumb_fill = theme.bg_control;
-  if (!state_.disabled) {
-    if (state_.pressed) {
-      thumb_fill = theme.accent;
-    } else if (state_.hovered) {
-      thumb_fill = theme.bg_hover;
-    }
+  StyleOverride thumb_style = style_override_;
+  thumb_style.corner_radius = half_thumb;
+  if (!state_.disabled && state_.pressed) {
+    thumb_style.background = theme.accent;
   }
-  ctx.FillRoundedRect(thumb_rect, half_thumb, thumb_fill);
-  ctx.StrokeRoundedRect(thumb_rect, half_thumb,
-                        state_.focused || state_.pressed ? theme.accent
-                                                         : theme.border,
-                        state_.focused ? 1.5f : 1.0f);
+  SurfacePainter().PaintControl(ctx, thumb_rect, state_, thumb_style,
+                                ControlVariant::kDefault);
 }
 
 }  // namespace cppaint

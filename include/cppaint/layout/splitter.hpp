@@ -21,6 +21,7 @@ class Splitter : public Widget {
   float MinPaneSize() const { return min_pane_size_; }
 
   void Arrange(Rect bounds) override;
+  void Paint(IRenderContext& ctx) override;
   Widget* HitTest(Point local_point) override;
   CursorType CursorAt(Point local_point) const override;
 
@@ -35,6 +36,7 @@ class Splitter : public Widget {
   void OnChildRemoved(Widget* child) override;
 
  private:
+  bool BothPanesVisible() const;
   Rect HandleRect() const;
   float ComputeFirstSize(float total_main) const;
 

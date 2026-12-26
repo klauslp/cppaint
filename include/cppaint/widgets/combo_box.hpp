@@ -53,6 +53,9 @@ class ComboBox : public Widget {
   std::optional<size_t> selected_index_;
   std::string placeholder_ = "Select...";
 
+  std::shared_ptr<bool> alive_token_ = std::make_shared<bool>(true);
+  bool popup_closing_ = false;
+
   std::unique_ptr<PopupListWidget> popup_list_;
   std::unique_ptr<Window> popup_window_;
 };

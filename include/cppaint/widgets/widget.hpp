@@ -46,6 +46,13 @@ class Widget {
   bool IsFocusable() const { return focusable_; }
   void SetFocusable(bool focusable) { focusable_ = focusable; }
 
+  bool ClipChildren() const { return clip_children_; }
+  void SetClipChildren(bool clip);
+
+  // Returns true when this widget actively consumes text keys (e.g. Space, B,
+  // Delete, arrows) so Window skips kWhenNotEditingText shortcuts.
+  virtual bool WantsTextInput() const { return false; }
+
   const WidgetState& State() const { return state_; }
 
   void SetStyleOverride(StyleOverride style);
@@ -73,6 +80,7 @@ class Widget {
   virtual EventResult OnMouseUp(const MouseEvent& event);
   virtual EventResult OnMouseWheel(const MouseEvent& event);
   virtual EventResult OnKeyDown(const KeyEvent& event);
+  virtual EventResult OnKeyUp(const KeyEvent& event);
   virtual EventResult OnTextInput(const TextInputEvent& event);
   virtual void OnFocusGained();
   virtual void OnFocusLost();
@@ -84,6 +92,7 @@ class Widget {
 
   virtual SizeMetrics MeasureCore(const MeasureContext& ctx, Size available);
   virtual void PaintSelf(IRenderContext& ctx);
+  const ISurfacePainter& SurfacePainter() const;
 
   WidgetState state_{};
   StyleOverride style_override_{};
@@ -103,6 +112,7 @@ class Widget {
 
   bool visible_ = true;
   bool focusable_ = false;
+  bool clip_children_ = false;
   bool layout_dirty_ = true;
   bool has_cached_measure_ = false;
   Size cached_available_{};

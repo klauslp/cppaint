@@ -60,13 +60,23 @@ void Widget::SetEnabled(bool enabled) {
   MarkPaintDirty();
 }
 
+void Widget::SetClipChildren(bool clip) {
+  if (clip_children_ == clip) {
+    return;
+  }
+  clip_children_ = clip;
+  MarkPaintDirty();
+}
+
 void Widget::SetStyleOverride(StyleOverride style) {
   if (style_override_ == style) {
     return;
   }
-  const bool font_changed = (style_override_.font_size != style.font_size);
+  const bool layout_changed =
+      (style_override_.font_size != style.font_size) ||
+      (style_override_.background.has_value() != style.background.has_value());
   style_override_ = std::move(style);
-  if (font_changed) {
+  if (layout_changed) {
     MarkLayoutDirty();
   }
   MarkPaintDirty();
@@ -117,6 +127,9 @@ void Widget::Paint(IRenderContext& ctx) {
     return;
   }
   PaintSelf(ctx);
+  if (clip_children_) {
+    ctx.PushClip(bounds_.LocalRect());
+  }
   for (Widget* child = first_child_; child != nullptr;
        child = child->next_sibling_) {
     if (!child->IsVisible()) {
@@ -125,6 +138,9 @@ void Widget::Paint(IRenderContext& ctx) {
     ctx.PushOffset(child->Bounds().Origin());
     child->Paint(ctx);
     ctx.PopOffset();
+  }
+  if (clip_children_) {
+    ctx.PopClip();
   }
 }
 
@@ -181,6 +197,10 @@ EventResult Widget::OnMouseWheel(const MouseEvent& /*event*/) {
 }
 
 EventResult Widget::OnKeyDown(const KeyEvent& /*event*/) {
+  return EventResult::kIgnored;
+}
+
+EventResult Widget::OnKeyUp(const KeyEvent& /*event*/) {
   return EventResult::kIgnored;
 }
 
@@ -259,6 +279,12 @@ SizeMetrics Widget::MeasureCore(const MeasureContext& /*ctx*/,
 }
 
 void Widget::PaintSelf(IRenderContext& /*ctx*/) {}
+
+const ISurfacePainter& Widget::SurfacePainter() const {
+  static const DefaultSurfacePainter kFallback;
+  return window_ != nullptr ? window_->SurfacePainter()
+                            : static_cast<const ISurfacePainter&>(kFallback);
+}
 
 void Widget::SetOwnerWindowRecursive(Window* window) {
   window_ = window;

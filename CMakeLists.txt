@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(cppaint VERSION 0.9.0 LANGUAGES CXX)
+project(cppaint VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,9 +28,15 @@ set(CPPAINT_CORE_SOURCES
   src/widgets/combo_box.cpp
   src/widgets/context_menu.cpp
   src/widgets/menu_bar.cpp
+  src/widgets/tab_bar.cpp
   src/widgets/tab_control.cpp
+  src/widgets/toggle_button.cpp
+  src/widgets/tree_view.cpp
+  src/widgets/color_picker.cpp
+  src/widgets/image_view.cpp
   src/widgets/data_grid.cpp
   src/widgets/canvas.cpp
+  src/widgets/dialog.cpp
   src/widgets/window.cpp
 )
 
@@ -39,6 +45,7 @@ if(WIN32)
   list(APPEND CPPAINT_PLATFORM_SOURCES
     src/platform/win32/win32_default_icon.cpp
     src/platform/win32/win32_dispatcher.cpp
+    src/platform/win32/win32_image_loader.cpp
     src/platform/win32/win32_text_measurer.cpp
     src/platform/win32/win32_render_context.cpp
     src/platform/win32/win32_platform_window.cpp
@@ -76,6 +83,8 @@ if(WIN32)
     d2d1
     dwrite
     dwmapi
+    shell32
+    windowscodecs
     user32
     gdi32
     ole32
@@ -129,6 +138,10 @@ if(CPPAINT_BUILD_EXAMPLES)
   add_executable(cppaint_desktop_essentials examples/desktop_essentials/main.cpp)
   target_link_libraries(cppaint_desktop_essentials PRIVATE cppaint::cppaint)
   cppaint_configure_gui_target(cppaint_desktop_essentials)
+
+  add_executable(cppaint_editor_workbench examples/editor_workbench/main.cpp)
+  target_link_libraries(cppaint_editor_workbench PRIVATE cppaint::cppaint)
+  cppaint_configure_gui_target(cppaint_editor_workbench)
 endif()
 
 if(CPPAINT_BUILD_TESTS)
@@ -146,6 +159,7 @@ if(CPPAINT_BUILD_TESTS)
     tests/v07_canvas_test.cpp
     tests/v08_shell_and_fixes_test.cpp
     tests/v09_essentials_test.cpp
+    tests/v10_editor_and_media_test.cpp
   )
   target_link_libraries(cppaint_tests PRIVATE cppaint::cppaint)
 

@@ -97,7 +97,12 @@ class ComboBox::PopupListWidget : public Widget {
 
 ComboBox::ComboBox() { SetFocusable(true); }
 
-ComboBox::~ComboBox() { ClosePopup(); }
+ComboBox::~ComboBox() {
+  if (alive_token_) {
+    *alive_token_ = false;
+  }
+  ClosePopup();
+}
 
 void ComboBox::SetItems(std::vector<std::string> items) {
   ClosePopup();
@@ -140,6 +145,7 @@ void ComboBox::OpenPopup() {
   if (owner == nullptr) {
     return;
   }
+  popup_closing_ = false;
 
   const Point win_origin = LocalToWindow({0.0f, 0.0f});
   const Point screen_origin = owner->ClientToScreen(win_origin);
@@ -163,30 +169,55 @@ void ComboBox::OpenPopup() {
 }
 
 void ComboBox::ClosePopup() {
-  if (Window* owner = OwnerWindow()) {
-    owner->on_before_mouse_down = nullptr;
+  const bool was_open = (popup_window_ != nullptr);
+  if (was_open) {
+    if (Window* owner = OwnerWindow()) {
+      owner->on_before_mouse_down = nullptr;
+    }
   }
   if (popup_window_) {
     popup_window_->SetRoot(nullptr);
     popup_window_.reset();
   }
   popup_list_.reset();
+  popup_closing_ = false;
   MarkPaintDirty();
 }
 
 void ComboBox::SelectFromPopup(size_t index) {
+  if (popup_closing_) {
+    return;
+  }
+  popup_closing_ = true;
   const bool changed = (!selected_index_.has_value() || *selected_index_ != index);
   selected_index_ = index;
-  // Defer popup teardown via UI dispatcher so we don't destroy the popup Window
-  // while inside its own OnMouseDown stack frame.
+  MarkPaintDirty();
+
+  // Defer BOTH popup teardown and on_selection_changed via the UI
+  // dispatcher so PopupListWidget::OnMouseDown and
+  // popup_window_->OnMouseDown finish unwinding before user callbacks can
+  // call SetItems() / SetSelectedIndex() / ClosePopup() (Issue #6 pattern).
   if (Window* owner = OwnerWindow()) {
-    owner->Post([this]() { ClosePopup(); });
+    if (popup_window_) {
+      popup_window_->Hide();
+    }
+    std::weak_ptr<bool> weak_alive = alive_token_;
+    owner->Post([this, weak_alive, index, changed]() {
+      auto alive = weak_alive.lock();
+      if (!alive || !*alive) {
+        return;
+      }
+      ClosePopup();
+      if (changed && on_selection_changed && selected_index_.has_value() &&
+          *selected_index_ == index && index < items_.size()) {
+        on_selection_changed(index);
+      }
+    });
   } else {
     ClosePopup();
-  }
-  MarkPaintDirty();
-  if (changed && on_selection_changed) {
-    on_selection_changed(index);
+    if (changed && on_selection_changed) {
+      on_selection_changed(index);
+    }
   }
 }
 
@@ -275,16 +306,13 @@ void ComboBox::PaintSelf(IRenderContext& ctx) {
   const Theme& theme = ctx.CurrentTheme();
   const Rect local = bounds_.LocalRect();
 
-  Color fill = theme.bg_control;
-  if (!state_.disabled && (state_.hovered || IsPopupOpen())) {
-    fill = theme.bg_hover;
+  WidgetState eff_state = state_;
+  if (IsPopupOpen()) {
+    eff_state.hovered = true;
+    eff_state.focused = true;
   }
-
-  ctx.FillRoundedRect(local, theme.corner_radius, fill);
-  ctx.StrokeRoundedRect(local, theme.corner_radius,
-                        state_.focused || IsPopupOpen() ? theme.accent
-                                                        : theme.border,
-                        state_.focused || IsPopupOpen() ? 1.5f : 1.0f);
+  SurfacePainter().PaintControl(ctx, local, eff_state, style_override_,
+                                ControlVariant::kDefault);
 
   const Rect text_rect = local.Deflate({8.0f, 0.0f, 24.0f, 0.0f});
   const bool has_selection =
