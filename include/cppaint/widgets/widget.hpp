@@ -53,6 +53,10 @@ class Widget {
   // Delete, arrows) so Window skips kWhenNotEditingText shortcuts.
   virtual bool WantsTextInput() const { return false; }
 
+  // Returns true when this widget consumes Tab / Shift+Tab for indentation
+  // instead of moving keyboard focus (Ctrl+Tab still cycles focus).
+  virtual bool WantsTabInput() const { return false; }
+
   const WidgetState& State() const { return state_; }
 
   void SetStyleOverride(StyleOverride style);

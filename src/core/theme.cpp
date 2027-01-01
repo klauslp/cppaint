@@ -1,10 +1,12 @@
 #include "cppaint/core/theme.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 namespace cppaint {
 
@@ -70,6 +72,92 @@ std::optional<float> ParseFloat(std::string_view sv) {
   }
 }
 
+std::string_view StripInlineComment(std::string_view val) {
+  // Strip inline comments outside quotes (avoiding '#' inside hex colors).
+  if (!val.empty() && val.front() != '"' && val.front() != '\'') {
+    const size_t comment = val.find(" #");
+    if (comment != std::string_view::npos) {
+      return Trim(val.substr(0, comment));
+    }
+  }
+  return val;
+}
+
+bool ApplyColorKey(Theme& theme, std::string_view key, std::string_view val) {
+  using Entry = std::pair<std::string_view, Color Theme::*>;
+  static constexpr std::array<Entry, 8> kColorKeys{{
+      {"bg_window", &Theme::bg_window},
+      {"bg_control", &Theme::bg_control},
+      {"bg_hover", &Theme::bg_hover},
+      {"bg_pressed", &Theme::bg_pressed},
+      {"border", &Theme::border},
+      {"accent", &Theme::accent},
+      {"text_primary", &Theme::text_primary},
+      {"text_disabled", &Theme::text_disabled},
+  }};
+  for (const auto& [name, member] : kColorKeys) {
+    if (key == name) {
+      if (auto c = ParseHexColor(val)) {
+        theme.*member = *c;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ApplyFloatKey(Theme& theme, std::string_view key, std::string_view val) {
+  using ThemeFloat = std::pair<std::string_view, float Theme::*>;
+  static constexpr std::array<ThemeFloat, 4> kThemeFloats{{
+      {"corner_radius", &Theme::corner_radius},
+      {"padding_x", &Theme::padding_x},
+      {"padding_y", &Theme::padding_y},
+      {"font_size", &Theme::font_size},
+  }};
+  for (const auto& [name, member] : kThemeFloats) {
+    if (key == name) {
+      if (auto f = ParseFloat(val)) {
+        theme.*member = *f;
+      }
+      return true;
+    }
+  }
+
+  struct SurfaceFloat {
+    std::string_view name;
+    float SurfaceTokens::* member;
+    float max_val;
+  };
+  static constexpr std::array<SurfaceFloat, 5> kSurfaceFloats{{
+      {"surface_gloss", &SurfaceTokens::gloss_alpha, 1.0f},
+      {"surface_gradient", &SurfaceTokens::gradient_strength, 1.0f},
+      {"shadow_alpha", &SurfaceTokens::shadow_alpha, 1.0f},
+      {"shadow_offset_y", &SurfaceTokens::shadow_offset_y, 24.0f},
+      {"border_width", &SurfaceTokens::border_width, 8.0f},
+  }};
+  for (const auto& spec : kSurfaceFloats) {
+    if (key == spec.name) {
+      if (auto f = ParseFloat(val)) {
+        theme.surface.*(spec.member) = std::clamp(*f, 0.0f, spec.max_val);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+void ApplyThemeEntry(Theme& theme, std::string_view key, std::string_view val) {
+  if (ApplyColorKey(theme, key, val) || ApplyFloatKey(theme, key, val)) {
+    return;
+  }
+  if (key == "font_family") {
+    const std::string_view unq = Unquote(val);
+    if (!unq.empty()) {
+      theme.font_family = std::string(unq);
+    }
+  }
+}
+
 }  // namespace
 
 Theme Theme::Dark() {
@@ -116,79 +204,20 @@ Theme Theme::LoadFromString(std::string_view content, Theme base) {
     if (nl == std::string_view::npos) {
       nl = content.size();
     }
-    std::string_view line = Trim(content.substr(pos, nl - pos));
+    const std::string_view line = Trim(content.substr(pos, nl - pos));
     pos = nl + 1;
 
     if (line.empty() || line.front() == '#' || line.front() == '[') {
       continue;
     }
-
     const size_t eq = line.find('=');
     if (eq == std::string_view::npos) {
       continue;
     }
 
     const std::string_view key = Trim(line.substr(0, eq));
-    std::string_view val = Trim(line.substr(eq + 1));
-
-    // Strip inline comments outside quotes (avoiding '#' inside hex colors).
-    if (!val.empty() && val.front() != '"' && val.front() != '\'') {
-      const size_t comment = val.find(" #");
-      if (comment != std::string_view::npos) {
-        val = Trim(val.substr(0, comment));
-      }
-    }
-
-    if (key == "bg_window") {
-      if (auto c = ParseHexColor(val)) theme.bg_window = *c;
-    } else if (key == "bg_control") {
-      if (auto c = ParseHexColor(val)) theme.bg_control = *c;
-    } else if (key == "bg_hover") {
-      if (auto c = ParseHexColor(val)) theme.bg_hover = *c;
-    } else if (key == "bg_pressed") {
-      if (auto c = ParseHexColor(val)) theme.bg_pressed = *c;
-    } else if (key == "border") {
-      if (auto c = ParseHexColor(val)) theme.border = *c;
-    } else if (key == "accent") {
-      if (auto c = ParseHexColor(val)) theme.accent = *c;
-    } else if (key == "text_primary") {
-      if (auto c = ParseHexColor(val)) theme.text_primary = *c;
-    } else if (key == "text_disabled") {
-      if (auto c = ParseHexColor(val)) theme.text_disabled = *c;
-    } else if (key == "corner_radius") {
-      if (auto f = ParseFloat(val)) theme.corner_radius = *f;
-    } else if (key == "padding_x") {
-      if (auto f = ParseFloat(val)) theme.padding_x = *f;
-    } else if (key == "padding_y") {
-      if (auto f = ParseFloat(val)) theme.padding_y = *f;
-    } else if (key == "font_size") {
-      if (auto f = ParseFloat(val)) theme.font_size = *f;
-    } else if (key == "font_family") {
-      const std::string_view unq = Unquote(val);
-      if (!unq.empty()) {
-        theme.font_family = std::string(unq);
-      }
-    } else if (key == "surface_gloss") {
-      if (auto f = ParseFloat(val)) {
-        theme.surface.gloss_alpha = std::clamp(*f, 0.0f, 1.0f);
-      }
-    } else if (key == "surface_gradient") {
-      if (auto f = ParseFloat(val)) {
-        theme.surface.gradient_strength = std::clamp(*f, 0.0f, 1.0f);
-      }
-    } else if (key == "shadow_alpha") {
-      if (auto f = ParseFloat(val)) {
-        theme.surface.shadow_alpha = std::clamp(*f, 0.0f, 1.0f);
-      }
-    } else if (key == "shadow_offset_y") {
-      if (auto f = ParseFloat(val)) {
-        theme.surface.shadow_offset_y = std::clamp(*f, 0.0f, 24.0f);
-      }
-    } else if (key == "border_width") {
-      if (auto f = ParseFloat(val)) {
-        theme.surface.border_width = std::clamp(*f, 0.0f, 8.0f);
-      }
-    }
+    const std::string_view val = StripInlineComment(Trim(line.substr(eq + 1)));
+    ApplyThemeEntry(theme, key, val);
   }
   return theme;
 }

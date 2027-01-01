@@ -14,6 +14,18 @@
 
 namespace cppaint {
 
+enum class SortDirection {
+  kAscending,
+  kDescending,
+};
+
+struct SortSpec {
+  size_t column = 0;
+  SortDirection direction = SortDirection::kAscending;
+
+  constexpr bool operator==(const SortSpec&) const = default;
+};
+
 struct ColumnDef {
   std::string header;
   float width = 120.0f;
@@ -46,6 +58,12 @@ class DataGrid : public Widget {
   void SelectRow(std::optional<size_t> row);
   std::optional<size_t> SelectedRow() const { return selected_row_; }
 
+  // Header sort indicators (actual data sorting stays in the app/model).
+  void SetSortIndicator(std::optional<size_t> col,
+                        SortDirection dir = SortDirection::kAscending);
+  void SetSortIndicators(std::vector<SortSpec> specs);
+  const std::vector<SortSpec>& SortIndicators() const { return sort_specs_; }
+
   void BeginEdit(size_t row, size_t col);
   bool CommitEdit();
   void CancelEdit();
@@ -63,6 +81,16 @@ class DataGrid : public Widget {
   float ScrollY() const { return scrollbar_.ScrollY(); }
   float MaxScrollY() const { return scrollbar_.MaxScrollY(); }
 
+  void SetScrollX(float scroll_x);
+  float ScrollX() const { return h_scrollbar_.Scroll(); }
+  float MaxScrollX() const { return h_scrollbar_.MaxScroll(); }
+
+  // Read-only column geometry & header hit-testing.
+  size_t ColumnCount() const { return column_widths_.size(); }
+  float ColumnX(size_t col) const;
+  float ColumnWidth(size_t col) const;
+  std::optional<size_t> HitTestHeader(Point local_point) const;
+
   void Arrange(Rect bounds) override;
   void Paint(IRenderContext& ctx) override;
   CursorType CursorAt(Point local_point) const override;
@@ -74,9 +102,12 @@ class DataGrid : public Widget {
   void OnMouseLeave() override;
   EventResult OnKeyDown(const KeyEvent& event) override;
 
-  // CRUD & Navigation callbacks
+  // CRUD, Sorting & Navigation callbacks
   std::function<void(std::optional<size_t>)> on_selection_changed;
   std::function<void(size_t)> on_row_activated;
+  // Fired on left-click on a sortable header outside the resize divider.
+  // `additive` is true when Ctrl is held (multi-column sorting).
+  std::function<void(size_t col, bool additive)> on_header_click;
   std::function<bool()> on_row_create;
   std::function<bool(size_t row, size_t col, std::string_view new_value)>
       on_cell_commit;
@@ -94,14 +125,23 @@ class DataGrid : public Widget {
   };
 
   void SyncColumnWidths();
-  float ColumnX(size_t col) const;
-  float ColumnWidth(size_t col) const;
+  float UnscrolledColumnOffset(size_t col) const;
+  float TotalColumnWidth() const;
   Rect CellRect(size_t row, size_t col) const;
   std::optional<CellCoord> HitTestCell(Point local_point) const;
   std::optional<size_t> HitTestHeaderDivider(Point local_point) const;
   void EnsureRowVisible(size_t row);
   void PositionEditor();
   void SyncScrollbarMetrics();
+
+  bool HandleScrollbarMouseMove(Point local_point);
+  void UpdateHoverState(Point local_point);
+  EventResult HandleNavigationKey(uint32_t key_code);
+  EventResult HandleActionKey(uint32_t key_code);
+  void PaintHeaders(IRenderContext& ctx, Rect local) const;
+  void PaintSortBadge(IRenderContext& ctx, float col_x, float col_w,
+                      size_t rank, SortDirection dir, bool multi_sort) const;
+  void PaintRows(IRenderContext& ctx, Rect body_clip, Rect local) const;
 
   static constexpr float kHeaderHeight = 30.0f;
   static constexpr float kRowHeight = 28.0f;
@@ -111,9 +151,11 @@ class DataGrid : public Widget {
 
   IDataGridModel* model_ = nullptr;
   std::vector<float> column_widths_;
+  std::vector<SortSpec> sort_specs_;
 
   std::optional<size_t> selected_row_;
   std::optional<size_t> hovered_row_;
+  std::optional<size_t> hovered_header_col_;
   std::optional<CellCoord> editing_cell_;
 
   // Double-click tracking.
@@ -125,7 +167,8 @@ class DataGrid : public Widget {
   float resize_start_x_ = 0.0f;
   float resize_start_width_ = 0.0f;
 
-  ScrollbarController scrollbar_;
+  ScrollbarController scrollbar_{ScrollOrientation::kVertical};
+  ScrollbarController h_scrollbar_{ScrollOrientation::kHorizontal};
   bool stretch_last_column_ = true;
 
   // Single reusable inline cell editor (zero per-cell widget overhead).

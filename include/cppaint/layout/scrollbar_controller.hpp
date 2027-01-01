@@ -5,16 +5,32 @@
 
 namespace cppaint {
 
-// Reusable vertical scrollbar geometry, hit-testing, drag, and rendering
-// helper shared by scrollable widgets (DataGrid, ScrollView, etc.).
+enum class ScrollOrientation {
+  kVertical,
+  kHorizontal,
+};
+
+// Reusable vertical/horizontal scrollbar geometry, hit-testing, drag, and
+// rendering helper shared by scrollable widgets (DataGrid, TextArea, etc.).
 class ScrollbarController {
  public:
-  void SetMetrics(Rect track_rect, float content_height, float viewport_height);
+  explicit ScrollbarController(
+      ScrollOrientation orientation = ScrollOrientation::kVertical);
 
-  bool SetScrollY(float scroll_y);
-  float ScrollY() const { return scroll_y_; }
-  float MaxScrollY() const;
-  bool IsVisible() const { return MaxScrollY() > 0.0f; }
+  ScrollOrientation Orientation() const { return orientation_; }
+
+  void SetMetrics(Rect track_rect, float content_size, float viewport_size);
+
+  bool SetScroll(float scroll);
+  float Scroll() const { return scroll_; }
+  float MaxScroll() const;
+
+  // Backward-compatible vertical aliases.
+  bool SetScrollY(float scroll_y) { return SetScroll(scroll_y); }
+  float ScrollY() const { return Scroll(); }
+  float MaxScrollY() const { return MaxScroll(); }
+
+  bool IsVisible() const { return MaxScroll() > 0.0f; }
 
   Rect TrackRect() const { return track_rect_; }
   Rect HitRect() const;
@@ -39,15 +55,16 @@ class ScrollbarController {
   static constexpr float kMinThumbHeight = 24.0f;
 
  private:
+  ScrollOrientation orientation_ = ScrollOrientation::kVertical;
   Rect track_rect_{};
-  float content_height_ = 0.0f;
-  float viewport_height_ = 0.0f;
-  float scroll_y_ = 0.0f;
+  float content_size_ = 0.0f;
+  float viewport_size_ = 0.0f;
+  float scroll_ = 0.0f;
 
   bool dragging_ = false;
   bool hovered_ = false;
-  float drag_start_y_ = 0.0f;
-  float drag_start_scroll_y_ = 0.0f;
+  float drag_start_pos_ = 0.0f;
+  float drag_start_scroll_ = 0.0f;
 };
 
 }  // namespace cppaint

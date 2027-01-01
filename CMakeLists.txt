@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(cppaint VERSION 1.0.0 LANGUAGES CXX)
+project(cppaint VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,7 @@ set(CPPAINT_CORE_SOURCES
   src/widgets/radio_button.cpp
   src/widgets/progress_bar.cpp
   src/widgets/slider.cpp
+  src/widgets/text_area.cpp
   src/widgets/text_box.cpp
   src/widgets/combo_box.cpp
   src/widgets/context_menu.cpp
@@ -142,6 +143,10 @@ if(CPPAINT_BUILD_EXAMPLES)
   add_executable(cppaint_editor_workbench examples/editor_workbench/main.cpp)
   target_link_libraries(cppaint_editor_workbench PRIVATE cppaint::cppaint)
   cppaint_configure_gui_target(cppaint_editor_workbench)
+
+  add_executable(cppaint_code_and_table examples/code_and_table/main.cpp)
+  target_link_libraries(cppaint_code_and_table PRIVATE cppaint::cppaint)
+  cppaint_configure_gui_target(cppaint_code_and_table)
 endif()
 
 if(CPPAINT_BUILD_TESTS)
@@ -160,6 +165,7 @@ if(CPPAINT_BUILD_TESTS)
     tests/v08_shell_and_fixes_test.cpp
     tests/v09_essentials_test.cpp
     tests/v10_editor_and_media_test.cpp
+    tests/v11_textarea_and_datagrid_test.cpp
   )
   target_link_libraries(cppaint_tests PRIVATE cppaint::cppaint)
 

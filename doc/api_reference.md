@@ -1,4 +1,4 @@
-# cppaint — Complete API Reference (v1.0)
+# cppaint — Complete API Reference (v1.1)
 
 > **Purpose:** This document is a self-contained reference for human developers and AI coding agents. It contains every public header, type, method, callback, and usage rule needed to build full **cppaint** applications without inspecting the library's `src/` files.
 
@@ -164,7 +164,8 @@ All controls and layouts inherit from `Widget` (non-copyable, non-movable):
 * `SetClipChildren(bool)` / `ClipChildren() const` (default `false`; opt-in clipping of child widgets to this widget's local bounds)
 * `SetStyleOverride(StyleOverride)` / `Style() const`
 * `SetTooltip(std::string)` / `Tooltip() const` (automatic unclipped `WS_POPUP` hover tooltip after 450 ms)
-* `WantsTextInput() const -> bool` (default `false`; `TextBox` overrides to `true` so single-key shortcuts stay focus-safe)
+* `WantsTextInput() const -> bool` (default `false`; `TextBox` and editable `TextArea` override to `true` so single-key shortcuts stay focus-safe)
+* `WantsTabInput() const -> bool` (default `false`; editable `TextArea` overrides to `true` so `Tab`/`Shift+Tab` indent instead of moving focus; `Ctrl+Tab` always cycles focus)
 * `State() const -> const WidgetState&` (`hovered`, `pressed`, `focused`, `disabled`)
 * `MarkLayoutDirty()` / `MarkPaintDirty()`
 * Virtual hooks for custom subclasses: `MeasureCore(ctx, available)`, `Arrange(bounds)`, `PaintSelf(ctx)`, `CursorAt(local_pt)`, `OnMouseDown/Move/Up/Wheel`, `OnKeyDown`, `OnKeyUp`, `OnTextInput`, `OnFocusGained/Lost`.
@@ -227,6 +228,7 @@ struct GridItem {
 | `ProgressBar` | `cppaint/widgets/progress_bar.hpp` | `SetValue(0..1)`, `SetIndeterminate(bool)`, `SetIndeterminatePhase(0..1)`, `SetShowPercentage(bool)` | — |
 | `Slider` | `cppaint/widgets/slider.hpp` | `SetRange(min, max)`, `SetStep`, `SetValue`, `Value` | `on_changed(float)` |
 | `TextBox` | `cppaint/widgets/text_box.hpp` | `SetText`, `Text`, `SetPlaceholder`, `SelectAll`, `SelectedText` (I-beam, Ctrl+A/C/X/V) | `on_text_changed(std::string_view)`, `on_submit(std::string_view)` |
+| `TextArea` | `cppaint/widgets/text_area.hpp` | Virtualized multi-line editor / log viewer: `SetText`, `Text`, `LineCount`, `Line`, `AppendLine`, `Clear`, `SetPlaceholder`, `SetReadOnly`, `SetShowLineNumbers`, `SetMonospace`, `SetTabWidth`, `SetAcceptTab`, `SetSyntaxHighlighter(const ISyntaxHighlighter*)`, `CaretPos`, `SetCaretPos`, `SelectAll`, `SelectedText`, `SetScrollY`/`ScrollY`/`MaxScrollY`, `SetScrollX`/`ScrollX`/`MaxScrollX`, `ScrollToBottom` | `on_text_changed()` |
 | `ComboBox` | `cppaint/widgets/combo_box.hpp` | `SetItems`, `SetSelectedIndex`, `SelectedIndex`, `SelectedText`, `OpenPopup`, `ClosePopup` (unclipped `WS_POPUP`) | `on_selection_changed(size_t)` |
 | `ContextMenu` | `cppaint/widgets/context_menu.hpp` | `AddItem(label, cb)`, `AddItem(MenuItem)`, `AddSeparator`, `SetItems`, `Clear`, `ShowAt(Window&, Point)`, `Close` (`MenuItem` supports `shortcut`, `separator`, `enabled`, `checkable`, `checked`) | per-item `on_click()`, `on_closed()` |
 | `MenuBar` | `cppaint/widgets/menu_bar.hpp` | `AddMenu(title, std::vector<MenuItem>)`, `SetMenuItems`, `OpenMenu`, `CloseMenu`, `OpenMenuIndex` (unclipped `WS_POPUP` dropdowns + hover-switching) | per-item `on_click()` |
@@ -260,15 +262,21 @@ class IDataGridModel {
   virtual std::string CellText(size_t row, size_t col) const = 0;
 };
 ```
-`DataGrid` methods & CRUD callbacks:
+`DataGrid` methods & callbacks:
 * `SetModel(IDataGridModel*)`, `SetStretchLastColumn(bool)` (default `true`)
 * `SelectRow(std::optional<size_t>)`, `SelectedRow()`
+* Sorting indicators (`SortDirection::{kAscending, kDescending}`, `SortSpec { size_t column; SortDirection direction; }`):
+  * `SetSortIndicator(std::optional<size_t> col, SortDirection = kAscending)`
+  * `SetSortIndicators(std::vector<SortSpec>)` / `SortIndicators() const` (priority badges `1`, `2`, ... shown when >1 column is active)
+* Horizontal & vertical scrolling: `SetScrollY`/`ScrollY`/`MaxScrollY`, `SetScrollX`/`ScrollX`/`MaxScrollX` (`Shift+MouseWheel` scrolls horizontally)
+* Read-only column geometry: `ColumnCount()`, `ColumnX(col)`, `ColumnWidth(col)`, `HitTestHeader(Point)`
 * `BeginEdit(row, col)`, `CommitEdit()`, `CancelEdit()`, `IsEditing()` (also triggered by double-click or `F2`, cancelled by `Escape`)
 * `TriggerCreate()`, `TriggerDelete(size_t row)` (also triggered by `Insert` / `Delete`)
 * `NotifyDataChanged()`, `NotifyRowInserted(row)`, `NotifyRowUpdated(row)`, `NotifyRowRemoved(row)`
 * Callbacks:
   * `on_selection_changed(std::optional<size_t>)`
   * `on_row_activated(size_t)`
+  * `on_header_click(size_t col, bool additive)` (`additive` is `true` when `Ctrl` is held; fired only for `sortable == true` columns outside the resize divider)
   * `on_row_create() -> bool`
   * `on_cell_commit(size_t row, size_t col, std::string_view new_value) -> bool` (return `false` to reject)
   * `on_row_delete(size_t row) -> bool`

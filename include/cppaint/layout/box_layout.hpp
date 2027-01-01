@@ -49,6 +49,11 @@ class BoxLayout : public Widget {
 
   static SizeMetrics ApplyConstraints(SizeMetrics metrics,
                                       const FlexItem& item);
+  void RunHeightForWidthPass(const MeasureContext& ctx, float inner_w,
+                             float inner_h, float remaining, float total_flex,
+                             float& max_min_cross, float& max_pref_cross);
+  Rect ComputeChildRect(const Entry& entry, Rect inner, float remaining,
+                        float total_flex, float& cursor) const;
 
   BoxOrientation orientation_;
   float spacing_ = 0.0f;

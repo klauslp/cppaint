@@ -562,8 +562,10 @@ void Window::OnKeyDown(const KeyEvent& event) {
     }
   }
 
-  // 2. Tab focus navigation.
-  if (event.key_code == key_code::kTab) {
+  // 2. Tab focus navigation (unless focused widget accepts Tab input, e.g.
+  // TextArea; Ctrl+Tab always cycles focus).
+  if (event.key_code == key_code::kTab &&
+      (focused_ == nullptr || !focused_->WantsTabInput() || event.ctrl)) {
     FocusNext(event.shift);
     return;
   }

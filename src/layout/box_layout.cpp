@@ -24,6 +24,40 @@ float SafeAdd(float a, float b) {
   return a + b;
 }
 
+float MainAxis(Size s, bool horizontal) {
+  return horizontal ? s.width : s.height;
+}
+
+float CrossAxis(Size s, bool horizontal) {
+  return horizontal ? s.height : s.width;
+}
+
+float MainMargin(Insets m, bool horizontal) {
+  return horizontal ? m.Horizontal() : m.Vertical();
+}
+
+float CrossMargin(Insets m, bool horizontal) {
+  return horizontal ? m.Vertical() : m.Horizontal();
+}
+
+Size MakeAxisSize(float main, float cross, bool horizontal) {
+  return horizontal ? Size{main, cross} : Size{cross, main};
+}
+
+void ResolveCrossSpan(Alignment align, float avail, float min_c, float pref_c,
+                      float max_c, float& out_size, float& out_offset) {
+  if (align == Alignment::kStretch) {
+    out_size = ClampDimension(avail, min_c, max_c);
+    return;
+  }
+  out_size = ClampDimension(pref_c, min_c, std::min(max_c, avail));
+  if (align == Alignment::kCenter) {
+    out_offset += (avail - out_size) * 0.5f;
+  } else if (align == Alignment::kEnd) {
+    out_offset += (avail - out_size);
+  }
+}
+
 }  // namespace
 
 BoxLayout::BoxLayout(BoxOrientation orientation) : orientation_(orientation) {}
@@ -88,9 +122,34 @@ SizeMetrics BoxLayout::ApplyConstraints(SizeMetrics metrics,
   return metrics;
 }
 
+void BoxLayout::RunHeightForWidthPass(const MeasureContext& ctx,
+                                      float /*inner_w*/, float inner_h,
+                                      float remaining, float total_flex,
+                                      float& max_min_cross,
+                                      float& max_pref_cross) {
+  max_min_cross = 0.0f;
+  max_pref_cross = 0.0f;
+  for (Entry& entry : entries_) {
+    if (!entry.widget->IsVisible()) {
+      continue;
+    }
+    if (entry.item.flex > 0.0f && entry.widget->IsHeightForWidth()) {
+      const float assigned_w = ClampDimension(
+          remaining * (entry.item.flex / total_flex),
+          entry.last_metrics.min.width, entry.last_metrics.max.width);
+      entry.last_metrics = ApplyConstraints(
+          entry.widget->Measure(ctx, {assigned_w, inner_h}), entry.item);
+    }
+    const float margin_cross = entry.item.margin.Vertical();
+    max_min_cross =
+        std::max(max_min_cross, entry.last_metrics.min.height + margin_cross);
+    max_pref_cross = std::max(
+        max_pref_cross, entry.last_metrics.preferred.height + margin_cross);
+  }
+}
+
 SizeMetrics BoxLayout::MeasureCore(const MeasureContext& ctx, Size available) {
   const bool horizontal = (orientation_ == BoxOrientation::kHorizontal);
-
   const float inner_w = std::isfinite(available.width)
                             ? std::max(0.0f, available.width - padding_.Horizontal())
                             : kUnbounded;
@@ -109,7 +168,6 @@ SizeMetrics BoxLayout::MeasureCore(const MeasureContext& ctx, Size available) {
   float fixed_main = 0.0f;
   float flex_margins = 0.0f;
 
-  // First pass: measure all visible children.
   for (Entry& entry : entries_) {
     if (!entry.widget->IsVisible()) {
       continue;
@@ -121,35 +179,23 @@ SizeMetrics BoxLayout::MeasureCore(const MeasureContext& ctx, Size available) {
             ? std::max(0.0f, inner_w - entry.item.margin.Horizontal())
             : kUnbounded;
     const float child_avail_h =
-        std::isfinite(inner_h)
+        horizontal && std::isfinite(inner_h)
             ? std::max(0.0f, inner_h - entry.item.margin.Vertical())
             : kUnbounded;
+    entry.last_metrics = ApplyConstraints(
+        entry.widget->Measure(ctx, {child_avail_w, child_avail_h}), entry.item);
 
-    const Size child_avail = horizontal ? Size{child_avail_w, child_avail_h}
-                                        : Size{child_avail_w, kUnbounded};
+    const float margin_main = MainMargin(entry.item.margin, horizontal);
+    const float margin_cross = CrossMargin(entry.item.margin, horizontal);
 
-    entry.last_metrics =
-        ApplyConstraints(entry.widget->Measure(ctx, child_avail), entry.item);
-
-    const float margin_main = horizontal ? entry.item.margin.Horizontal()
-                                         : entry.item.margin.Vertical();
-    const float margin_cross = horizontal ? entry.item.margin.Vertical()
-                                          : entry.item.margin.Horizontal();
-
-    const float c_min_main =
-        (horizontal ? entry.last_metrics.min.width : entry.last_metrics.min.height) +
-        margin_main;
+    total_min_main +=
+        MainAxis(entry.last_metrics.min, horizontal) + margin_main;
     const float c_pref_main =
-        (horizontal ? entry.last_metrics.preferred.width
-                    : entry.last_metrics.preferred.height) +
-        margin_main;
-    const float c_max_main = SafeAdd(
-        horizontal ? entry.last_metrics.max.width : entry.last_metrics.max.height,
-        margin_main);
-
-    total_min_main += c_min_main;
+        MainAxis(entry.last_metrics.preferred, horizontal) + margin_main;
     total_pref_main += c_pref_main;
-    total_max_main = SafeAdd(total_max_main, c_max_main);
+    total_max_main = SafeAdd(
+        total_max_main,
+        SafeAdd(MainAxis(entry.last_metrics.max, horizontal), margin_main));
 
     if (entry.item.flex > 0.0f) {
       total_flex += entry.item.flex;
@@ -158,69 +204,77 @@ SizeMetrics BoxLayout::MeasureCore(const MeasureContext& ctx, Size available) {
       fixed_main += c_pref_main;
     }
 
-    const float c_min_cross =
-        (horizontal ? entry.last_metrics.min.height : entry.last_metrics.min.width) +
-        margin_cross;
-    const float c_pref_cross =
-        (horizontal ? entry.last_metrics.preferred.height
-                    : entry.last_metrics.preferred.width) +
-        margin_cross;
-    const float c_max_cross = SafeAdd(
-        horizontal ? entry.last_metrics.max.height : entry.last_metrics.max.width,
-        margin_cross);
-
-    max_min_cross = std::max(max_min_cross, c_min_cross);
-    max_pref_cross = std::max(max_pref_cross, c_pref_cross);
-    max_max_cross = std::max(max_max_cross, c_max_cross);
+    max_min_cross = std::max(
+        max_min_cross,
+        CrossAxis(entry.last_metrics.min, horizontal) + margin_cross);
+    max_pref_cross = std::max(
+        max_pref_cross,
+        CrossAxis(entry.last_metrics.preferred, horizontal) + margin_cross);
+    max_max_cross = std::max(
+        max_max_cross,
+        SafeAdd(CrossAxis(entry.last_metrics.max, horizontal), margin_cross));
   }
 
   const float total_spacing =
       visible_count > 1 ? spacing_ * static_cast<float>(visible_count - 1) : 0.0f;
 
-  // Height-for-width second pass for HBox when final width is known.
   if (horizontal && std::isfinite(inner_w) && total_flex > 0.0f) {
     const float remaining =
         std::max(0.0f, inner_w - fixed_main - total_spacing - flex_margins);
-    max_min_cross = 0.0f;
-    max_pref_cross = 0.0f;
-    for (Entry& entry : entries_) {
-      if (!entry.widget->IsVisible()) {
-        continue;
-      }
-      if (entry.item.flex > 0.0f && entry.widget->IsHeightForWidth()) {
-        const float assigned_w = ClampDimension(
-            remaining * (entry.item.flex / total_flex),
-            entry.last_metrics.min.width, entry.last_metrics.max.width);
-        entry.last_metrics = ApplyConstraints(
-            entry.widget->Measure(ctx, {assigned_w, inner_h}), entry.item);
-      }
-      const float margin_cross = entry.item.margin.Vertical();
-      max_min_cross =
-          std::max(max_min_cross, entry.last_metrics.min.height + margin_cross);
-      max_pref_cross = std::max(
-          max_pref_cross, entry.last_metrics.preferred.height + margin_cross);
-    }
+    RunHeightForWidthPass(ctx, inner_w, inner_h, remaining, total_flex,
+                          max_min_cross, max_pref_cross);
   }
 
-  SizeMetrics result{};
-  if (horizontal) {
-    result.min = {total_min_main + total_spacing + padding_.Horizontal(),
-                  max_min_cross + padding_.Vertical()};
-    result.preferred = {total_pref_main + total_spacing + padding_.Horizontal(),
-                        max_pref_cross + padding_.Vertical()};
-    result.max = {
-        SafeAdd(total_max_main + total_spacing, padding_.Horizontal()),
-        SafeAdd(max_max_cross, padding_.Vertical())};
-  } else {
-    result.min = {max_min_cross + padding_.Horizontal(),
-                  total_min_main + total_spacing + padding_.Vertical()};
-    result.preferred = {max_pref_cross + padding_.Horizontal(),
-                        total_pref_main + total_spacing + padding_.Vertical()};
-    result.max = {
-        SafeAdd(max_max_cross, padding_.Horizontal()),
-        SafeAdd(total_max_main + total_spacing, padding_.Vertical())};
-  }
-  return result;
+  const float pad_main = MainMargin(padding_, horizontal);
+  const float pad_cross = CrossMargin(padding_, horizontal);
+  return {
+      .min = MakeAxisSize(total_min_main + total_spacing + pad_main,
+                          max_min_cross + pad_cross, horizontal),
+      .preferred = MakeAxisSize(total_pref_main + total_spacing + pad_main,
+                                max_pref_cross + pad_cross, horizontal),
+      .max = MakeAxisSize(SafeAdd(total_max_main + total_spacing, pad_main),
+                          SafeAdd(max_max_cross, pad_cross), horizontal),
+  };
+}
+
+Rect BoxLayout::ComputeChildRect(const Entry& entry, Rect inner,
+                                 float remaining, float total_flex,
+                                 float& cursor) const {
+  const bool horizontal = (orientation_ == BoxOrientation::kHorizontal);
+  const float inner_cross = horizontal ? inner.height : inner.width;
+
+  const float min_main = MainAxis(entry.last_metrics.min, horizontal);
+  const float pref_main = MainAxis(entry.last_metrics.preferred, horizontal);
+  const float max_main = MainAxis(entry.last_metrics.max, horizontal);
+  const float child_main =
+      entry.item.flex > 0.0f
+          ? ClampDimension(remaining * (entry.item.flex / total_flex), min_main,
+                           max_main)
+          : ClampDimension(pref_main, min_main, max_main);
+
+  const float m_cross_start =
+      horizontal ? entry.item.margin.top : entry.item.margin.left;
+  const float avail_cross =
+      std::max(0.0f, inner_cross - CrossMargin(entry.item.margin, horizontal));
+
+  float child_cross = 0.0f;
+  float cross_offset = (horizontal ? inner.y : inner.x) + m_cross_start;
+  ResolveCrossSpan(entry.item.align, avail_cross,
+                   CrossAxis(entry.last_metrics.min, horizontal),
+                   CrossAxis(entry.last_metrics.preferred, horizontal),
+                   CrossAxis(entry.last_metrics.max, horizontal), child_cross,
+                   cross_offset);
+
+  const float m_start =
+      horizontal ? entry.item.margin.left : entry.item.margin.top;
+  const float m_end =
+      horizontal ? entry.item.margin.right : entry.item.margin.bottom;
+  cursor += m_start;
+  const Rect rect = horizontal
+                        ? Rect{cursor, cross_offset, child_main, child_cross}
+                        : Rect{cross_offset, cursor, child_cross, child_main};
+  cursor += child_main + m_end + spacing_;
+  return rect;
 }
 
 void BoxLayout::Arrange(Rect bounds) {
@@ -238,97 +292,30 @@ void BoxLayout::Arrange(Rect bounds) {
       continue;
     }
     ++visible_count;
-    const float margin_main = horizontal ? entry.item.margin.Horizontal()
-                                         : entry.item.margin.Vertical();
+    const float margin_main = MainMargin(entry.item.margin, horizontal);
     if (entry.item.flex > 0.0f) {
       total_flex += entry.item.flex;
       flex_margins += margin_main;
     } else {
-      const float pref = horizontal ? entry.last_metrics.preferred.width
-                                    : entry.last_metrics.preferred.height;
-      fixed_main += pref + margin_main;
+      fixed_main +=
+          MainAxis(entry.last_metrics.preferred, horizontal) + margin_main;
     }
   }
-
   if (visible_count == 0) {
     return;
   }
 
   const float total_spacing = spacing_ * static_cast<float>(visible_count - 1);
   const float inner_main = horizontal ? inner.width : inner.height;
-  const float inner_cross = horizontal ? inner.height : inner.width;
   const float remaining =
       std::max(0.0f, inner_main - fixed_main - total_spacing - flex_margins);
 
   float cursor = horizontal ? inner.x : inner.y;
-
   for (const Entry& entry : entries_) {
-    if (!entry.widget->IsVisible()) {
-      continue;
+    if (entry.widget->IsVisible()) {
+      entry.widget->Arrange(
+          ComputeChildRect(entry, inner, remaining, total_flex, cursor));
     }
-
-    const float min_main = horizontal ? entry.last_metrics.min.width
-                                      : entry.last_metrics.min.height;
-    const float pref_main = horizontal ? entry.last_metrics.preferred.width
-                                       : entry.last_metrics.preferred.height;
-    const float max_main = horizontal ? entry.last_metrics.max.width
-                                      : entry.last_metrics.max.height;
-
-    const float min_cross = horizontal ? entry.last_metrics.min.height
-                                       : entry.last_metrics.min.width;
-    const float pref_cross = horizontal ? entry.last_metrics.preferred.height
-                                        : entry.last_metrics.preferred.width;
-    const float max_cross = horizontal ? entry.last_metrics.max.height
-                                       : entry.last_metrics.max.width;
-
-    const float child_main =
-        entry.item.flex > 0.0f
-            ? ClampDimension(remaining * (entry.item.flex / total_flex),
-                             min_main, max_main)
-            : ClampDimension(pref_main, min_main, max_main);
-
-    const float margin_cross_start =
-        horizontal ? entry.item.margin.top : entry.item.margin.left;
-    const float margin_cross_end =
-        horizontal ? entry.item.margin.bottom : entry.item.margin.right;
-    const float avail_cross =
-        std::max(0.0f, inner_cross - margin_cross_start - margin_cross_end);
-
-    float child_cross = 0.0f;
-    float cross_offset = (horizontal ? inner.y : inner.x) + margin_cross_start;
-
-    switch (entry.item.align) {
-      case Alignment::kStretch:
-        child_cross = ClampDimension(avail_cross, min_cross, max_cross);
-        break;
-      case Alignment::kStart:
-        child_cross = ClampDimension(pref_cross, min_cross,
-                                     std::min(max_cross, avail_cross));
-        break;
-      case Alignment::kCenter:
-        child_cross = ClampDimension(pref_cross, min_cross,
-                                     std::min(max_cross, avail_cross));
-        cross_offset += (avail_cross - child_cross) * 0.5f;
-        break;
-      case Alignment::kEnd:
-        child_cross = ClampDimension(pref_cross, min_cross,
-                                     std::min(max_cross, avail_cross));
-        cross_offset += (avail_cross - child_cross);
-        break;
-    }
-
-    Rect child_rect{};
-    if (horizontal) {
-      cursor += entry.item.margin.left;
-      child_rect = {cursor, cross_offset, child_main, child_cross};
-      cursor += child_main + entry.item.margin.right + spacing_;
-    } else {
-      cursor += entry.item.margin.top;
-      child_rect = {cross_offset, cursor, child_cross, child_main};
-      cursor += child_main + entry.item.margin.bottom + spacing_;
-    }
-
-    entry.widget->Arrange(child_rect);
   }
 }
 

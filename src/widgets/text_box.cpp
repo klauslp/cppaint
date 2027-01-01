@@ -201,118 +201,93 @@ EventResult TextBox::OnMouseUp(const MouseEvent& event) {
   return EventResult::kHandled;
 }
 
-EventResult TextBox::OnKeyDown(const KeyEvent& event) {
-  if (state_.disabled) {
-    return EventResult::kIgnored;
-  }
-
-  // Ctrl shortcuts: A (select all), C (copy), X (cut), V (paste).
-  if (event.ctrl) {
-    switch (event.key_code) {
-      case 'A':
-        SelectAll();
-        return EventResult::kHandled;
-      case 'C':
-        if (HasSelection() && OwnerWindow() != nullptr) {
-          OwnerWindow()->PlatformWindow().SetClipboardText(SelectedText());
-        }
-        return EventResult::kHandled;
-      case 'X':
-        if (HasSelection() && OwnerWindow() != nullptr) {
-          OwnerWindow()->PlatformWindow().SetClipboardText(SelectedText());
-          DeleteSelection();
-          EnsureCaretVisible();
-          NotifyChanged();
-        }
-        return EventResult::kHandled;
-      case 'V':
-        if (OwnerWindow() != nullptr) {
-          std::string clip = OwnerWindow()->PlatformWindow().GetClipboardText();
-          // Strip CR/LF for single-line TextBox.
-          std::erase_if(clip, [](char c) { return c == '\r' || c == '\n'; });
-          if (!clip.empty()) {
-            InsertUtf8(clip);
-          }
-        }
-        return EventResult::kHandled;
-      default:
-        break;
-    }
-  }
-
+EventResult TextBox::HandleShortcutKey(const KeyEvent& event) {
   switch (event.key_code) {
-    case key_code::kLeft:
-      if (!event.shift && HasSelection()) {
-        caret_ = SelectionStart();
-        selection_anchor_ = caret_;
-      } else {
-        caret_ = PrevCharBoundary(caret_);
-        if (!event.shift) {
-          selection_anchor_ = caret_;
-        }
-      }
-      EnsureCaretVisible();
-      MarkPaintDirty();
+    case 'A':
+      SelectAll();
       return EventResult::kHandled;
-
-    case key_code::kRight:
-      if (!event.shift && HasSelection()) {
-        caret_ = SelectionEnd();
-        selection_anchor_ = caret_;
-      } else {
-        caret_ = NextCharBoundary(caret_);
-        if (!event.shift) {
-          selection_anchor_ = caret_;
-        }
+    case 'C':
+      if (HasSelection() && OwnerWindow() != nullptr) {
+        OwnerWindow()->PlatformWindow().SetClipboardText(SelectedText());
       }
-      EnsureCaretVisible();
-      MarkPaintDirty();
       return EventResult::kHandled;
-
-    case key_code::kHome:
-      caret_ = 0;
-      if (!event.shift) {
-        selection_anchor_ = caret_;
-      }
-      EnsureCaretVisible();
-      MarkPaintDirty();
-      return EventResult::kHandled;
-
-    case key_code::kEnd:
-      caret_ = text_.size();
-      if (!event.shift) {
-        selection_anchor_ = caret_;
-      }
-      EnsureCaretVisible();
-      MarkPaintDirty();
-      return EventResult::kHandled;
-
-    case key_code::kBackspace:
-      if (HasSelection()) {
+    case 'X':
+      if (HasSelection() && OwnerWindow() != nullptr) {
+        OwnerWindow()->PlatformWindow().SetClipboardText(SelectedText());
         DeleteSelection();
         EnsureCaretVisible();
         NotifyChanged();
+      }
+      return EventResult::kHandled;
+    case 'V':
+      if (OwnerWindow() != nullptr) {
+        std::string clip = OwnerWindow()->PlatformWindow().GetClipboardText();
+        std::erase_if(clip, [](char c) { return c == '\r' || c == '\n'; });
+        if (!clip.empty()) {
+          InsertUtf8(clip);
+        }
+      }
+      return EventResult::kHandled;
+    default:
+      return EventResult::kIgnored;
+  }
+}
+
+EventResult TextBox::HandleNavigationKey(const KeyEvent& event) {
+  switch (event.key_code) {
+    case key_code::kLeft:
+      caret_ = (!event.shift && HasSelection()) ? SelectionStart()
+                                                : PrevCharBoundary(caret_);
+      break;
+    case key_code::kRight:
+      caret_ = (!event.shift && HasSelection()) ? SelectionEnd()
+                                                : NextCharBoundary(caret_);
+      break;
+    case key_code::kHome:
+      caret_ = 0;
+      break;
+    case key_code::kEnd:
+      caret_ = text_.size();
+      break;
+    default:
+      return EventResult::kIgnored;
+  }
+  if (!event.shift) {
+    selection_anchor_ = caret_;
+  }
+  EnsureCaretVisible();
+  MarkPaintDirty();
+  return EventResult::kHandled;
+}
+
+EventResult TextBox::HandleEditKey(const KeyEvent& event) {
+  switch (event.key_code) {
+    case key_code::kBackspace:
+      if (HasSelection()) {
+        DeleteSelection();
       } else if (caret_ > 0) {
         const size_t prev = PrevCharBoundary(caret_);
         text_.erase(prev, caret_ - prev);
         caret_ = prev;
         selection_anchor_ = caret_;
-        EnsureCaretVisible();
-        NotifyChanged();
+      } else {
+        return EventResult::kHandled;
       }
+      EnsureCaretVisible();
+      NotifyChanged();
       return EventResult::kHandled;
 
     case key_code::kDelete:
       if (HasSelection()) {
         DeleteSelection();
-        EnsureCaretVisible();
-        NotifyChanged();
       } else if (caret_ < text_.size()) {
         const size_t next = NextCharBoundary(caret_);
         text_.erase(caret_, next - caret_);
-        EnsureCaretVisible();
-        NotifyChanged();
+      } else {
+        return EventResult::kHandled;
       }
+      EnsureCaretVisible();
+      NotifyChanged();
       return EventResult::kHandled;
 
     case key_code::kEnter:
@@ -324,6 +299,19 @@ EventResult TextBox::OnKeyDown(const KeyEvent& event) {
     default:
       return EventResult::kIgnored;
   }
+}
+
+EventResult TextBox::OnKeyDown(const KeyEvent& event) {
+  if (state_.disabled) {
+    return EventResult::kIgnored;
+  }
+  if (event.ctrl && HandleShortcutKey(event) == EventResult::kHandled) {
+    return EventResult::kHandled;
+  }
+  if (HandleNavigationKey(event) == EventResult::kHandled) {
+    return EventResult::kHandled;
+  }
+  return HandleEditKey(event);
 }
 
 EventResult TextBox::OnTextInput(const TextInputEvent& event) {

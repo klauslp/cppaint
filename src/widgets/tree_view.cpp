@@ -285,37 +285,29 @@ void TreeView::OnMouseLeave() {
   }
 }
 
-EventResult TreeView::OnKeyDown(const KeyEvent& event) {
-  if (visible_rows_.empty()) {
-    return EventResult::kIgnored;
-  }
-
-  const auto current_opt =
-      selected_node_.has_value() ? FindVisibleIndex(*selected_node_)
-                                 : std::nullopt;
+EventResult TreeView::HandleVerticalNavKey(
+    uint32_t key_code, std::optional<size_t> current_opt) {
   const size_t page_rows =
       static_cast<size_t>(std::max(1.0f, std::floor(bounds_.height / kRowHeight)));
-
-  switch (event.key_code) {
-    case key_code::kDown: {
-      const size_t next = current_opt.has_value()
-                              ? std::min(*current_opt + 1, visible_rows_.size() - 1)
-                              : 0;
-      SelectNode(visible_rows_[next].id);
+  const size_t last = visible_rows_.size() - 1;
+  switch (key_code) {
+    case key_code::kDown:
+      SelectNode(
+          visible_rows_[current_opt.has_value() ? std::min(*current_opt + 1, last)
+                                                : 0]
+              .id);
       return EventResult::kHandled;
-    }
-    case key_code::kUp: {
-      const size_t prev = (current_opt.has_value() && *current_opt > 0)
-                              ? *current_opt - 1
-                              : 0;
-      SelectNode(visible_rows_[prev].id);
+    case key_code::kUp:
+      SelectNode(
+          visible_rows_[(current_opt.has_value() && *current_opt > 0)
+                            ? *current_opt - 1
+                            : 0]
+              .id);
       return EventResult::kHandled;
-    }
-    case key_code::kPageDown: {
-      const size_t idx = current_opt.value_or(0);
-      SelectNode(visible_rows_[std::min(visible_rows_.size() - 1, idx + page_rows)].id);
+    case key_code::kPageDown:
+      SelectNode(
+          visible_rows_[std::min(last, current_opt.value_or(0) + page_rows)].id);
       return EventResult::kHandled;
-    }
     case key_code::kPageUp: {
       const size_t idx = current_opt.value_or(0);
       SelectNode(visible_rows_[idx > page_rows ? idx - page_rows : 0].id);
@@ -327,37 +319,57 @@ EventResult TreeView::OnKeyDown(const KeyEvent& event) {
     case key_code::kEnd:
       SelectNode(visible_rows_.back().id);
       return EventResult::kHandled;
-    case key_code::kRight:
-      if (current_opt.has_value()) {
-        const VisibleRow& row = visible_rows_[*current_opt];
-        if (row.has_children && !row.expanded) {
-          SetExpanded(row.id, true);
-        } else if (row.has_children && *current_opt + 1 < visible_rows_.size()) {
-          SelectNode(visible_rows_[*current_opt + 1].id);
-        }
-        return EventResult::kHandled;
-      }
-      return EventResult::kIgnored;
-    case key_code::kLeft:
-      if (current_opt.has_value()) {
-        const VisibleRow& row = visible_rows_[*current_opt];
-        if (row.has_children && row.expanded) {
-          SetExpanded(row.id, false);
-        } else if (row.parent_id.has_value()) {
-          SelectNode(*row.parent_id);
-        }
-        return EventResult::kHandled;
-      }
-      return EventResult::kIgnored;
-    case key_code::kEnter:
-      if (selected_node_.has_value() && on_node_activated) {
-        on_node_activated(*selected_node_);
-        return EventResult::kHandled;
-      }
-      return EventResult::kIgnored;
     default:
       return EventResult::kIgnored;
   }
+}
+
+EventResult TreeView::HandleExpandCollapseKey(
+    uint32_t key_code, std::optional<size_t> current_opt) {
+  if (!current_opt.has_value()) {
+    return EventResult::kIgnored;
+  }
+  const VisibleRow& row = visible_rows_[*current_opt];
+  if (key_code == key_code::kRight) {
+    if (row.has_children && !row.expanded) {
+      SetExpanded(row.id, true);
+    } else if (row.has_children && *current_opt + 1 < visible_rows_.size()) {
+      SelectNode(visible_rows_[*current_opt + 1].id);
+    }
+    return EventResult::kHandled;
+  }
+  if (key_code == key_code::kLeft) {
+    if (row.has_children && row.expanded) {
+      SetExpanded(row.id, false);
+    } else if (row.parent_id.has_value()) {
+      SelectNode(*row.parent_id);
+    }
+    return EventResult::kHandled;
+  }
+  return EventResult::kIgnored;
+}
+
+EventResult TreeView::OnKeyDown(const KeyEvent& event) {
+  if (visible_rows_.empty()) {
+    return EventResult::kIgnored;
+  }
+  const auto current_opt =
+      selected_node_.has_value() ? FindVisibleIndex(*selected_node_)
+                                 : std::nullopt;
+  if (HandleVerticalNavKey(event.key_code, current_opt) ==
+      EventResult::kHandled) {
+    return EventResult::kHandled;
+  }
+  if (HandleExpandCollapseKey(event.key_code, current_opt) ==
+      EventResult::kHandled) {
+    return EventResult::kHandled;
+  }
+  if (event.key_code == key_code::kEnter && selected_node_.has_value() &&
+      on_node_activated) {
+    on_node_activated(*selected_node_);
+    return EventResult::kHandled;
+  }
+  return EventResult::kIgnored;
 }
 
 void TreeView::PaintSelf(IRenderContext& ctx) {

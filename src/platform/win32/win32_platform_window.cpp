@@ -402,18 +402,171 @@ LRESULT CALLBACK Win32PlatformWindow::StaticWndProc(HWND hwnd, UINT msg,
   return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
+bool Win32PlatformWindow::TryHandleMouseMessage(UINT msg, WPARAM wparam,
+                                                LPARAM lparam, LRESULT& out) {
+  out = 0;
+  switch (msg) {
+    case WM_MOUSEMOVE:
+      if (!tracking_mouse_leave_) {
+        TRACKMOUSEEVENT tme{};
+        tme.cbSize = sizeof(tme);
+        tme.dwFlags = TME_LEAVE;
+        tme.hwndTrack = hwnd_;
+        if (TrackMouseEvent(&tme)) {
+          tracking_mouse_leave_ = true;
+        }
+      }
+      sink_.OnMouseMove(MakeMouseEvent(wparam, lparam, MouseButton::kNone));
+      return true;
+    case WM_MOUSELEAVE:
+      tracking_mouse_leave_ = false;
+      sink_.OnMouseLeave();
+      return true;
+    case WM_LBUTTONDOWN:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft, 1));
+      return true;
+    case WM_LBUTTONDBLCLK:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft, 2));
+      return true;
+    case WM_LBUTTONUP:
+      sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kLeft));
+      return true;
+    case WM_RBUTTONDOWN:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight, 1));
+      return true;
+    case WM_RBUTTONDBLCLK:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight, 2));
+      return true;
+    case WM_RBUTTONUP:
+      sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kRight));
+      return true;
+    case WM_MBUTTONDOWN:
+      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle, 1));
+      return true;
+    case WM_MBUTTONUP:
+      sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle));
+      return true;
+    case WM_MOUSEWHEEL:
+      out = HandleMouseWheel(wparam, lparam);
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool Win32PlatformWindow::TryHandleKeyMessage(UINT msg, WPARAM wparam,
+                                              LPARAM lparam, LRESULT& out) {
+  out = 0;
+  switch (msg) {
+    case WM_KEYDOWN:
+      sink_.OnKeyDown(MakeKeyEvent(wparam, lparam));
+      return true;
+    case WM_SYSKEYDOWN:
+      sink_.OnKeyDown(MakeKeyEvent(wparam, lparam));
+      if (wparam == VK_F4) {
+        out = DefWindowProcW(hwnd_, msg, wparam, lparam);
+      }
+      return true;
+    case WM_KEYUP:
+      sink_.OnKeyUp(MakeKeyEvent(wparam, lparam));
+      return true;
+    case WM_SYSKEYUP:
+      sink_.OnKeyUp(MakeKeyEvent(wparam, lparam));
+      out = DefWindowProcW(hwnd_, msg, wparam, lparam);
+      return true;
+    case WM_CHAR:
+      sink_.OnTextInput(TextInputEvent{.codepoint = static_cast<uint32_t>(wparam)});
+      return true;
+    default:
+      return false;
+  }
+}
+
+LRESULT Win32PlatformWindow::HandleDpiChanged(WPARAM wparam, LPARAM lparam) {
+  const UINT new_dpi = HIWORD(wparam);
+  dpi_ = new_dpi > 0 ? static_cast<float>(new_dpi) : 96.0f;
+  if (render_context_) {
+    render_context_->SetDpi(dpi_);
+  }
+  if (const auto* suggested = reinterpret_cast<const RECT*>(lparam)) {
+    SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
+                 suggested->right - suggested->left,
+                 suggested->bottom - suggested->top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  sink_.OnDpiChanged(GetDpiScale());
+  return 0;
+}
+
+LRESULT Win32PlatformWindow::HandleMinMaxInfo(LPARAM lparam) {
+  if (is_popup_ || (min_size_dip_.width <= 0.0f && min_size_dip_.height <= 0.0f)) {
+    return DefWindowProcW(hwnd_, WM_GETMINMAXINFO, 0, lparam);
+  }
+  auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+  const float scale = GetDpiScale();
+  RECT rect{0, 0, static_cast<LONG>(std::lround(min_size_dip_.width * scale)),
+            static_cast<LONG>(std::lround(min_size_dip_.height * scale))};
+  AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0,
+                           static_cast<UINT>(dpi_));
+  if (min_size_dip_.width > 0.0f) {
+    mmi->ptMinTrackSize.x = rect.right - rect.left;
+  }
+  if (min_size_dip_.height > 0.0f) {
+    mmi->ptMinTrackSize.y = rect.bottom - rect.top;
+  }
+  return 0;
+}
+
+LRESULT Win32PlatformWindow::HandleDropFiles(WPARAM wparam) {
+  auto hdrop = reinterpret_cast<HDROP>(wparam);
+  const UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+  std::vector<std::filesystem::path> files;
+  files.reserve(count);
+  for (UINT i = 0; i < count; ++i) {
+    const UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
+    if (len == 0) {
+      continue;
+    }
+    std::wstring buf(len + 1, L'\0');
+    DragQueryFileW(hdrop, i, buf.data(), len + 1);
+    buf.resize(len);
+    files.emplace_back(buf);
+  }
+  DragFinish(hdrop);
+  sink_.OnFilesDropped(std::move(files));
+  return 0;
+}
+
+LRESULT Win32PlatformWindow::HandleMouseWheel(WPARAM wparam, LPARAM lparam) {
+  POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+  ::ScreenToClient(hwnd_, &pt);
+  const float scale = GetDpiScale();
+  MouseEvent event{};
+  event.position = {static_cast<float>(pt.x) / scale,
+                    static_cast<float>(pt.y) / scale};
+  event.wheel_delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) /
+                      static_cast<float>(WHEEL_DELTA);
+  event.shift = (GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0;
+  event.ctrl = (GET_KEYSTATE_WPARAM(wparam) & MK_CONTROL) != 0;
+  event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+  sink_.OnMouseWheel(event);
+  return 0;
+}
+
 LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
                                            LPARAM lparam) {
+  LRESULT result = 0;
+  if (TryHandleMouseMessage(msg, wparam, lparam, result) ||
+      TryHandleKeyMessage(msg, wparam, lparam, result)) {
+    return result;
+  }
+
   switch (msg) {
     case WM_ERASEBKGND:
       return 1;  // Direct2D clears the entire client area.
-
     case WM_MOUSEACTIVATE:
-      if (is_popup_) {
-        return MA_NOACTIVATE;
-      }
-      return DefWindowProcW(hwnd_, msg, wparam, lparam);
-
+      return is_popup_ ? MA_NOACTIVATE
+                       : DefWindowProcW(hwnd_, msg, wparam, lparam);
     case WM_SETCURSOR:
       if (LOWORD(lparam) == HTCLIENT) {
         if (current_cursor_ == nullptr) {
@@ -423,7 +576,6 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
         return TRUE;
       }
       return DefWindowProcW(hwnd_, msg, wparam, lparam);
-
     case WM_PAINT: {
       PAINTSTRUCT ps{};
       BeginPaint(hwnd_, &ps);
@@ -431,7 +583,6 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
       EndPaint(hwnd_, &ps);
       return 0;
     }
-
     case WM_SIZE: {
       const UINT px_w = LOWORD(lparam);
       const UINT px_h = HIWORD(lparam);
@@ -444,172 +595,24 @@ LRESULT Win32PlatformWindow::HandleMessage(UINT msg, WPARAM wparam,
       sink_.OnResize(client_size_dip_);
       return 0;
     }
-
-    case WM_DPICHANGED: {
-      const UINT new_dpi = HIWORD(wparam);
-      dpi_ = new_dpi > 0 ? static_cast<float>(new_dpi) : 96.0f;
-      if (render_context_) {
-        render_context_->SetDpi(dpi_);
-      }
-      if (const auto* suggested = reinterpret_cast<const RECT*>(lparam)) {
-        SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top,
-                     suggested->right - suggested->left,
-                     suggested->bottom - suggested->top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
-      }
-      sink_.OnDpiChanged(GetDpiScale());
-      return 0;
-    }
-
-    case WM_MOUSEMOVE: {
-      if (!tracking_mouse_leave_) {
-        TRACKMOUSEEVENT tme{};
-        tme.cbSize = sizeof(tme);
-        tme.dwFlags = TME_LEAVE;
-        tme.hwndTrack = hwnd_;
-        if (TrackMouseEvent(&tme)) {
-          tracking_mouse_leave_ = true;
-        }
-      }
-      sink_.OnMouseMove(MakeMouseEvent(wparam, lparam, MouseButton::kNone));
-      return 0;
-    }
-
-    case WM_MOUSELEAVE:
-      tracking_mouse_leave_ = false;
-      sink_.OnMouseLeave();
-      return 0;
-
-    case WM_LBUTTONDOWN:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft, 1));
-      return 0;
-
-    case WM_LBUTTONDBLCLK:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kLeft, 2));
-      return 0;
-
-    case WM_LBUTTONUP:
-      sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kLeft));
-      return 0;
-
-    case WM_RBUTTONDOWN:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight, 1));
-      return 0;
-
-    case WM_RBUTTONDBLCLK:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kRight, 2));
-      return 0;
-
-    case WM_RBUTTONUP:
-      sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kRight));
-      return 0;
-
-    case WM_MBUTTONDOWN:
-      sink_.OnMouseDown(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle, 1));
-      return 0;
-
-    case WM_MBUTTONUP:
-      sink_.OnMouseUp(MakeMouseEvent(wparam, lparam, MouseButton::kMiddle));
-      return 0;
-
-    case WM_GETMINMAXINFO: {
-      if (!is_popup_ && (min_size_dip_.width > 0.0f ||
-                         min_size_dip_.height > 0.0f)) {
-        auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
-        const float scale = GetDpiScale();
-        RECT rect{0, 0,
-                  static_cast<LONG>(std::lround(min_size_dip_.width * scale)),
-                  static_cast<LONG>(std::lround(min_size_dip_.height * scale))};
-        AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0,
-                                 static_cast<UINT>(dpi_));
-        if (min_size_dip_.width > 0.0f) {
-          mmi->ptMinTrackSize.x = rect.right - rect.left;
-        }
-        if (min_size_dip_.height > 0.0f) {
-          mmi->ptMinTrackSize.y = rect.bottom - rect.top;
-        }
-        return 0;
-      }
-      return DefWindowProcW(hwnd_, msg, wparam, lparam);
-    }
-
-    case WM_DROPFILES: {
-      auto hdrop = reinterpret_cast<HDROP>(wparam);
-      const UINT count = DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
-      std::vector<std::filesystem::path> files;
-      files.reserve(count);
-      for (UINT i = 0; i < count; ++i) {
-        const UINT len = DragQueryFileW(hdrop, i, nullptr, 0);
-        if (len > 0) {
-          std::wstring buf(len + 1, L'\0');
-          DragQueryFileW(hdrop, i, buf.data(), len + 1);
-          buf.resize(len);
-          files.emplace_back(buf);
-        }
-      }
-      DragFinish(hdrop);
-      sink_.OnFilesDropped(std::move(files));
-      return 0;
-    }
-
-    case WM_MOUSEWHEEL: {
-      POINT pt{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-      ::ScreenToClient(hwnd_, &pt);
-      const float scale = GetDpiScale();
-      MouseEvent event{};
-      event.position = {static_cast<float>(pt.x) / scale,
-                        static_cast<float>(pt.y) / scale};
-      event.wheel_delta =
-          static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) /
-          static_cast<float>(WHEEL_DELTA);
-      event.shift = (GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0;
-      event.ctrl = (GET_KEYSTATE_WPARAM(wparam) & MK_CONTROL) != 0;
-      event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
-      sink_.OnMouseWheel(event);
-      return 0;
-    }
-
-    case WM_KEYDOWN:
-      sink_.OnKeyDown(MakeKeyEvent(wparam, lparam));
-      return 0;
-
-    case WM_SYSKEYDOWN:
-      sink_.OnKeyDown(MakeKeyEvent(wparam, lparam));
-      if (wparam == VK_F4) {
-        return DefWindowProcW(hwnd_, msg, wparam, lparam);
-      }
-      return 0;
-
-    case WM_KEYUP:
-      sink_.OnKeyUp(MakeKeyEvent(wparam, lparam));
-      return 0;
-
-    case WM_SYSKEYUP:
-      sink_.OnKeyUp(MakeKeyEvent(wparam, lparam));
-      return DefWindowProcW(hwnd_, msg, wparam, lparam);
-
-    case WM_CHAR: {
-      TextInputEvent event{};
-      event.codepoint = static_cast<uint32_t>(wparam);
-      sink_.OnTextInput(event);
-      return 0;
-    }
-
+    case WM_DPICHANGED:
+      return HandleDpiChanged(wparam, lparam);
+    case WM_GETMINMAXINFO:
+      return HandleMinMaxInfo(lparam);
+    case WM_DROPFILES:
+      return HandleDropFiles(wparam);
     case WM_TIMER:
       sink_.OnTimer(static_cast<uint32_t>(wparam));
       return 0;
-
     case WM_CLOSE:
       if (sink_.OnCloseRequested()) {
         DestroyWindow(hwnd_);
       }
       return 0;
-
     case WM_DESTROY:
       hwnd_ = nullptr;
       sink_.OnDestroyed();
       return 0;
-
     default:
       return DefWindowProcW(hwnd_, msg, wparam, lparam);
   }

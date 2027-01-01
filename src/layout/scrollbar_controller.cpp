@@ -4,24 +4,27 @@
 
 namespace cppaint {
 
-void ScrollbarController::SetMetrics(Rect track_rect, float content_height,
-                                     float viewport_height) {
+ScrollbarController::ScrollbarController(ScrollOrientation orientation)
+    : orientation_(orientation) {}
+
+void ScrollbarController::SetMetrics(Rect track_rect, float content_size,
+                                     float viewport_size) {
   track_rect_ = track_rect;
-  content_height_ = std::max(0.0f, content_height);
-  viewport_height_ = std::max(0.0f, viewport_height);
-  scroll_y_ = std::clamp(scroll_y_, 0.0f, MaxScrollY());
+  content_size_ = std::max(0.0f, content_size);
+  viewport_size_ = std::max(0.0f, viewport_size);
+  scroll_ = std::clamp(scroll_, 0.0f, MaxScroll());
 }
 
-float ScrollbarController::MaxScrollY() const {
-  return std::max(0.0f, content_height_ - viewport_height_);
+float ScrollbarController::MaxScroll() const {
+  return std::max(0.0f, content_size_ - viewport_size_);
 }
 
-bool ScrollbarController::SetScrollY(float scroll_y) {
-  const float clamped = std::clamp(scroll_y, 0.0f, MaxScrollY());
-  if (clamped == scroll_y_) {
+bool ScrollbarController::SetScroll(float scroll) {
+  const float clamped = std::clamp(scroll, 0.0f, MaxScroll());
+  if (clamped == scroll_) {
     return false;
   }
-  scroll_y_ = clamped;
+  scroll_ = clamped;
   return true;
 }
 
@@ -29,48 +32,82 @@ Rect ScrollbarController::HitRect() const {
   if (!IsVisible()) {
     return {};
   }
+  if (orientation_ == ScrollOrientation::kHorizontal) {
+    const float bottom = track_rect_.Bottom();
+    return {track_rect_.x, bottom - kHitWidth, track_rect_.width, kHitWidth};
+  }
   const float right = track_rect_.Right();
   return {right - kHitWidth, track_rect_.y, kHitWidth, track_rect_.height};
 }
 
 Rect ScrollbarController::ThumbRect() const {
-  const float max_scroll = MaxScrollY();
-  if (max_scroll <= 0.0f || track_rect_.height <= 0.0f ||
-      content_height_ <= 0.0f) {
+  const float max_scroll = MaxScroll();
+  if (max_scroll <= 0.0f || content_size_ <= 0.0f) {
+    return {};
+  }
+  if (orientation_ == ScrollOrientation::kHorizontal) {
+    if (track_rect_.width <= 0.0f) {
+      return {};
+    }
+    const float thumb_w = std::max(
+        kMinThumbHeight, track_rect_.width * (viewport_size_ / content_size_));
+    const float clamped_w = std::min(thumb_w, track_rect_.width);
+    const float scrollable_track =
+        std::max(1.0f, track_rect_.width - clamped_w);
+    const float thumb_x =
+        track_rect_.x + (scroll_ / max_scroll) * scrollable_track;
+    return {thumb_x, track_rect_.Bottom() - kVisualWidth, clamped_w,
+            kVisualWidth};
+  }
+  if (track_rect_.height <= 0.0f) {
     return {};
   }
   const float thumb_h = std::max(
-      kMinThumbHeight, track_rect_.height * (viewport_height_ / content_height_));
-  const float clamped_thumb_h = std::min(thumb_h, track_rect_.height);
-  const float scrollable_track =
-      std::max(1.0f, track_rect_.height - clamped_thumb_h);
+      kMinThumbHeight, track_rect_.height * (viewport_size_ / content_size_));
+  const float clamped_h = std::min(thumb_h, track_rect_.height);
+  const float scrollable_track = std::max(1.0f, track_rect_.height - clamped_h);
   const float thumb_y =
-      track_rect_.y + (scroll_y_ / max_scroll) * scrollable_track;
-  return {track_rect_.Right() - kVisualWidth, thumb_y, kVisualWidth,
-          clamped_thumb_h};
+      track_rect_.y + (scroll_ / max_scroll) * scrollable_track;
+  return {track_rect_.Right() - kVisualWidth, thumb_y, kVisualWidth, clamped_h};
 }
 
 bool ScrollbarController::OnMouseDown(Point local_point, bool& scroll_changed) {
   scroll_changed = false;
-  if (!IsVisible() || !HitRect().Contains(local_point)) {
+  const Rect hit = HitRect();
+  if (!IsVisible() || !hit.Contains(local_point)) {
     return false;
   }
 
   const Rect thumb = ThumbRect();
-  const Rect thumb_hit{HitRect().x, thumb.y, HitRect().width, thumb.height};
-  if (thumb_hit.Contains(local_point)) {
-    dragging_ = true;
-    drag_start_y_ = local_point.y;
-    drag_start_scroll_y_ = scroll_y_;
+  const float page = std::max(1.0f, viewport_size_);
+
+  if (orientation_ == ScrollOrientation::kHorizontal) {
+    const Rect thumb_hit{thumb.x, hit.y, thumb.width, hit.height};
+    if (thumb_hit.Contains(local_point)) {
+      dragging_ = true;
+      drag_start_pos_ = local_point.x;
+      drag_start_scroll_ = scroll_;
+      return true;
+    }
+    if (local_point.x < thumb.x) {
+      scroll_changed = SetScroll(scroll_ - page);
+    } else {
+      scroll_changed = SetScroll(scroll_ + page);
+    }
     return true;
   }
 
-  // Click on track above or below thumb -> page scroll.
-  const float page = std::max(1.0f, viewport_height_);
+  const Rect thumb_hit{hit.x, thumb.y, hit.width, thumb.height};
+  if (thumb_hit.Contains(local_point)) {
+    dragging_ = true;
+    drag_start_pos_ = local_point.y;
+    drag_start_scroll_ = scroll_;
+    return true;
+  }
   if (local_point.y < thumb.y) {
-    scroll_changed = SetScrollY(scroll_y_ - page);
+    scroll_changed = SetScroll(scroll_ - page);
   } else {
-    scroll_changed = SetScrollY(scroll_y_ + page);
+    scroll_changed = SetScroll(scroll_ + page);
   }
   return true;
 }
@@ -87,11 +124,20 @@ bool ScrollbarController::OnMouseMove(Point local_point, bool& scroll_changed,
   }
 
   const Rect thumb = ThumbRect();
+  if (orientation_ == ScrollOrientation::kHorizontal) {
+    const float scrollable_track =
+        std::max(1.0f, track_rect_.width - thumb.width);
+    const float delta_x = local_point.x - drag_start_pos_;
+    scroll_changed = SetScroll(
+        drag_start_scroll_ + (delta_x / scrollable_track) * MaxScroll());
+    return true;
+  }
+
   const float scrollable_track =
       std::max(1.0f, track_rect_.height - thumb.height);
-  const float delta_y = local_point.y - drag_start_y_;
-  scroll_changed =
-      SetScrollY(drag_start_scroll_y_ + (delta_y / scrollable_track) * MaxScrollY());
+  const float delta_y = local_point.y - drag_start_pos_;
+  scroll_changed = SetScroll(
+      drag_start_scroll_ + (delta_y / scrollable_track) * MaxScroll());
   return true;
 }
 
@@ -113,7 +159,7 @@ bool ScrollbarController::OnMouseWheel(float wheel_delta, float step) {
   if (!IsVisible()) {
     return false;
   }
-  return SetScrollY(scroll_y_ - wheel_delta * step);
+  return SetScroll(scroll_ - wheel_delta * step);
 }
 
 void ScrollbarController::Paint(IRenderContext& ctx) const {
@@ -124,10 +170,17 @@ void ScrollbarController::Paint(IRenderContext& ctx) const {
   if (hovered_ || dragging_) {
     Color track_bg = theme.bg_control;
     track_bg.a = 0.65f;
-    ctx.FillRoundedRect(
-        {track_rect_.Right() - kVisualWidth, track_rect_.y, kVisualWidth,
-         track_rect_.height},
-        kVisualWidth * 0.5f, track_bg);
+    if (orientation_ == ScrollOrientation::kHorizontal) {
+      ctx.FillRoundedRect(
+          {track_rect_.x, track_rect_.Bottom() - kVisualWidth,
+           track_rect_.width, kVisualWidth},
+          kVisualWidth * 0.5f, track_bg);
+    } else {
+      ctx.FillRoundedRect(
+          {track_rect_.Right() - kVisualWidth, track_rect_.y, kVisualWidth,
+           track_rect_.height},
+          kVisualWidth * 0.5f, track_bg);
+    }
   }
 
   const Rect thumb = ThumbRect();

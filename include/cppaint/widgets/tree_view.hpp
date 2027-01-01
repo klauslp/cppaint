@@ -75,6 +75,10 @@ class TreeView : public Widget {
   std::optional<size_t> HitTestRow(Point local_point) const;
   std::optional<size_t> FindVisibleIndex(TreeNodeId node) const;
   void EnsureRowVisible(size_t row_index);
+  EventResult HandleVerticalNavKey(uint32_t key_code,
+                                   std::optional<size_t> current_opt);
+  EventResult HandleExpandCollapseKey(uint32_t key_code,
+                                      std::optional<size_t> current_opt);
 
   static constexpr float kRowHeight = 26.0f;
   static constexpr float kIndentPerLevel = 18.0f;

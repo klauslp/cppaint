@@ -50,6 +50,9 @@ class TextBox : public Widget {
   size_t NextCharBoundary(size_t index) const;
   void EnsureCaretVisible();
   size_t HitTestLocalX(float local_x) const;
+  EventResult HandleShortcutKey(const KeyEvent& event);
+  EventResult HandleNavigationKey(const KeyEvent& event);
+  EventResult HandleEditKey(const KeyEvent& event);
 
   static constexpr float kHorizontalPadding = 8.0f;
 

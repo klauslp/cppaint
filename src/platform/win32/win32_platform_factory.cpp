@@ -158,68 +158,91 @@ class Win32PlatformFactory : public IPlatformFactory {
     return nullptr;
   }
 
+  struct ScopedComInit {
+    bool should_uninit = false;
+    ScopedComInit() {
+      should_uninit = SUCCEEDED(CoInitializeEx(
+          nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+    }
+    ~ScopedComInit() {
+      if (should_uninit) {
+        CoUninitialize();
+      }
+    }
+  };
+
+  static void ConfigureFileDialog(IFileDialog* dialog, std::string_view title,
+                                  std::string_view default_name,
+                                  std::span<const FileFilter> filters,
+                                  bool save_dialog, bool pick_folder) {
+    if (!title.empty()) {
+      const std::wstring wtitle = win32::Utf8ToWide(title);
+      dialog->SetTitle(wtitle.c_str());
+    }
+    if (pick_folder) {
+      DWORD opts = 0;
+      if (SUCCEEDED(dialog->GetOptions(&opts))) {
+        dialog->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+      }
+      return;
+    }
+    if (!filters.empty()) {
+      std::vector<std::wstring> names;
+      std::vector<std::wstring> specs;
+      std::vector<COMDLG_FILTERSPEC> com_filters;
+      names.reserve(filters.size());
+      specs.reserve(filters.size());
+      com_filters.reserve(filters.size());
+      for (const auto& f : filters) {
+        names.push_back(win32::Utf8ToWide(f.name));
+        specs.push_back(win32::Utf8ToWide(f.pattern));
+        com_filters.push_back({names.back().c_str(), specs.back().c_str()});
+      }
+      dialog->SetFileTypes(static_cast<UINT>(com_filters.size()),
+                           com_filters.data());
+    }
+    if (save_dialog && !default_name.empty()) {
+      const std::wstring wname = win32::Utf8ToWide(default_name);
+      dialog->SetFileName(wname.c_str());
+    }
+  }
+
+  static std::optional<std::filesystem::path> ExtractDialogResultPath(
+      IFileDialog* dialog) {
+    Microsoft::WRL::ComPtr<IShellItem> item;
+    if (FAILED(dialog->GetResult(&item)) || !item) {
+      return std::nullopt;
+    }
+    PWSTR file_path = nullptr;
+    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) ||
+        file_path == nullptr) {
+      return std::nullopt;
+    }
+    std::filesystem::path result(file_path);
+    CoTaskMemFree(file_path);
+    return result;
+  }
+
   static std::optional<std::filesystem::path> RunFileDialog(
       IPlatformWindow* owner, std::string_view title,
       std::string_view default_name, std::span<const FileFilter> filters,
       bool save_dialog, bool pick_folder) {
-    const HRESULT com_hr = CoInitializeEx(
-        nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    const bool should_uninit = SUCCEEDED(com_hr);
-
+    ScopedComInit com;
     Microsoft::WRL::ComPtr<IFileDialog> dialog;
     const CLSID clsid = save_dialog ? CLSID_FileSaveDialog : CLSID_FileOpenDialog;
     const IID iid = save_dialog ? IID_IFileSaveDialog : IID_IFileOpenDialog;
-    HRESULT hr = CoCreateInstance(clsid, nullptr, CLSCTX_ALL, iid,
-                                  reinterpret_cast<void**>(dialog.GetAddressOf()));
-
-    std::optional<std::filesystem::path> result;
-    if (SUCCEEDED(hr) && dialog) {
-      if (!title.empty()) {
-        const std::wstring wtitle = win32::Utf8ToWide(title);
-        dialog->SetTitle(wtitle.c_str());
-      }
-      if (pick_folder) {
-        DWORD opts = 0;
-        if (SUCCEEDED(dialog->GetOptions(&opts))) {
-          dialog->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-        }
-      } else if (!filters.empty()) {
-        std::vector<std::wstring> names;
-        std::vector<std::wstring> specs;
-        std::vector<COMDLG_FILTERSPEC> com_filters;
-        names.reserve(filters.size());
-        specs.reserve(filters.size());
-        com_filters.reserve(filters.size());
-        for (const auto& f : filters) {
-          names.push_back(win32::Utf8ToWide(f.name));
-          specs.push_back(win32::Utf8ToWide(f.pattern));
-          com_filters.push_back({names.back().c_str(), specs.back().c_str()});
-        }
-        dialog->SetFileTypes(static_cast<UINT>(com_filters.size()),
-                             com_filters.data());
-      }
-      if (save_dialog && !default_name.empty()) {
-        const std::wstring wname = win32::Utf8ToWide(default_name);
-        dialog->SetFileName(wname.c_str());
-      }
-
-      if (SUCCEEDED(dialog->Show(ExtractHwnd(owner)))) {
-        Microsoft::WRL::ComPtr<IShellItem> item;
-        if (SUCCEEDED(dialog->GetResult(&item)) && item) {
-          PWSTR file_path = nullptr;
-          if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &file_path)) &&
-              file_path != nullptr) {
-            result = std::filesystem::path(file_path);
-            CoTaskMemFree(file_path);
-          }
-        }
-      }
+    const HRESULT hr = CoCreateInstance(
+        clsid, nullptr, CLSCTX_ALL, iid,
+        reinterpret_cast<void**>(dialog.GetAddressOf()));
+    if (FAILED(hr) || !dialog) {
+      return std::nullopt;
     }
-
-    if (should_uninit) {
-      CoUninitialize();
+    ConfigureFileDialog(dialog.Get(), title, default_name, filters, save_dialog,
+                        pick_folder);
+    if (FAILED(dialog->Show(ExtractHwnd(owner)))) {
+      return std::nullopt;
     }
-    return result;
+    return ExtractDialogResultPath(dialog.Get());
   }
   Microsoft::WRL::ComPtr<ID2D1Factory> d2d_factory_;
   Microsoft::WRL::ComPtr<IDWriteFactory> dwrite_factory_;

@@ -65,6 +65,14 @@ class Win32PlatformWindow : public IPlatformWindow {
   static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wparam,
                                         LPARAM lparam);
   LRESULT HandleMessage(UINT msg, WPARAM wparam, LPARAM lparam);
+  bool TryHandleMouseMessage(UINT msg, WPARAM wparam, LPARAM lparam,
+                             LRESULT& out);
+  bool TryHandleKeyMessage(UINT msg, WPARAM wparam, LPARAM lparam,
+                           LRESULT& out);
+  LRESULT HandleDpiChanged(WPARAM wparam, LPARAM lparam);
+  LRESULT HandleMinMaxInfo(LPARAM lparam);
+  LRESULT HandleDropFiles(WPARAM wparam);
+  LRESULT HandleMouseWheel(WPARAM wparam, LPARAM lparam);
   MouseEvent MakeMouseEvent(WPARAM wparam, LPARAM lparam, MouseButton button,
                             int click_count = 1) const;
   KeyEvent MakeKeyEvent(WPARAM wparam, LPARAM lparam) const;

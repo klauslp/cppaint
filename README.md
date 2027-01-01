@@ -1,6 +1,6 @@
 # cppaint
 
-**cppaint** (`v1.0.0`) is a lightweight, modern C++20 custom-drawn GUI framework for Windows (Win32, Direct2D, DirectWrite, WIC). It combines zero external runtime dependencies and a [Ultimate++ (U++)](https://www.ultimatepp.org/)-inspired non-owning widget tree with explicit platform and rendering interfaces (`IPlatformFactory`, `IPlatformWindow`, `IRenderContext`, `ITextMeasurer`) for headless unit testing and future cross-platform backends.
+**cppaint** (`v1.1.0`) is a lightweight, modern C++20 custom-drawn GUI framework for Windows (Win32, Direct2D, DirectWrite, WIC). It combines zero external runtime dependencies and a [Ultimate++ (U++)](https://www.ultimatepp.org/)-inspired non-owning widget tree with explicit platform and rendering interfaces (`IPlatformFactory`, `IPlatformWindow`, `IRenderContext`, `ITextMeasurer`) for headless unit testing and future cross-platform backends.
 
 ## Screenshots
 
@@ -19,7 +19,7 @@
 * **Zero external runtime dependencies:** Built purely on C++20 and native Windows APIs (`d2d1`, `dwrite`, `dwmapi`, `windowscodecs`, `shell32`, `user32`, `gdi32`, `ole32`).
 * **Non-owning widget tree ([Ultimate++ / U++](https://www.ultimatepp.org/)-inspired):** Widgets are plain C++ member variables with RAII teardown — no mandatory `new`/`delete`, smart pointers, or code generators (`moc`).
 * **2-pass Measure & Arrange layout engine:** `VBox`, `HBox` (with flex + height-for-width word-wrap), `Grid` (`Fixed`/`Auto`/`Star` tracks & spans), `ScrollView`, and collapsible `Splitter`.
-* **Rich built-in controls:** `Label`, `Button`, `ToggleButton`, `Checkbox`, `RadioButton`, `ProgressBar`, `Slider`, `TextBox` (selection + clipboard), unclipped `WS_POPUP` `ComboBox`, `ColorPicker`, `ContextMenu`, `MenuBar` & hover `Tooltip`, `TabBar`, `TabControl`, virtualized `TreeView` & CRUD `DataGrid`, `ImageView` (WIC PNG/JPEG/BMP/GIF/TIFF), and 2D vector/bitmap `Canvas`.
+* **Rich built-in controls:** `Label`, `Button`, `ToggleButton`, `Checkbox`, `RadioButton`, `ProgressBar`, `Slider`, `TextBox` (selection + clipboard), virtualized multi-line `TextArea` (line numbers, read-only log mode, pluggable `ISyntaxHighlighter`), unclipped `WS_POPUP` `ComboBox`, `ColorPicker`, `ContextMenu`, `MenuBar` & hover `Tooltip`, `TabBar`, `TabControl`, virtualized `TreeView` & sortable/horizontally scrollable CRUD `DataGrid` (with `Ctrl+Click` multi-column priority), `ImageView` (WIC PNG/JPEG/BMP/GIF/TIFF), and 2D vector/bitmap `Canvas`.
 * **2D rendering & media:** Affine `Transform2D` stack, dashed strokes, `FillPolygon`, GPU bitmap/pixelbuffer APIs (`CreateBitmap`/`UpdateBitmap`/`UpdateBitmapRegion`/`DrawBitmap`) with nearest-neighbor or linear filtering and automatic `D2DERR_RECREATE_TARGET` shadow-buffer recovery.
 * **Desktop & editor essentials:** Native `MessageBox` & `FileDialog` (Open/Save/Folder), custom modal `Dialog::ShowModal`, UI-thread `SetInterval`/`SetTimeout` timers, focus-safe `AddShortcut` (`ShortcutScope`), file drag-and-drop (`WM_DROPFILES`), window min-size/maximize/minimize controls, and automatic Windows 11 Dark Title Bar.
 * **MVC / MVVM & Async ready:** UI-independent `Observable<T>`, `Command`, `AsyncCommand`, RAII `BindingScope`, thread-safe `Window::Post()`, `Window::RunAsync()`, and C++20 `co_await window.ResumeOnUiThread()`.
@@ -85,7 +85,7 @@ int main() {
 include(FetchContent)
 FetchContent_Declare(cppaint
   GIT_REPOSITORY https://github.com/klauslp/cppaint.git
-  GIT_TAG v1.0.0
+  GIT_TAG v1.1.0
 )
 FetchContent_MakeAvailable(cppaint)
 
@@ -123,7 +123,7 @@ cppaint_configure_gui_target(my_app)
 
 * **[API Reference (Developer & AI Agent Guide)](doc/api_reference.md)** — Complete public API reference usable without reading `src/`.
 * **[Technical Specification](doc/cppaint_spec.md)** — Architecture, design philosophy, and roadmap.
-* **[Examples](examples/README.md)** — 10 runnable examples covering every milestone (`hello_world`, `controls_showcase`, `mvvm_counter`, `text_and_popups`, `data_grid_crud`, `grid_and_styling`, `dining_philosophers`, `menus_and_tabs`, `desktop_essentials`, `editor_workbench`).
+* **[Examples](examples/README.md)** — 11 runnable examples covering every milestone (`hello_world`, `controls_showcase`, `mvvm_counter`, `text_and_popups`, `data_grid_crud`, `grid_and_styling`, `dining_philosophers`, `menus_and_tabs`, `desktop_essentials`, `editor_workbench`, `code_and_table`).
 
 ## Upgrading from v0.9.0 to v1.0.0
 
@@ -136,7 +136,7 @@ cppaint_configure_gui_target(my_app)
 
 * **Tested on:** Windows 11 (x64, Visual Studio 2022 / MSVC, CMake 3.25+, C++20).
 * **Supported OS:** Windows 10 (version 1703+ for Per-Monitor V2 DPI; version 2004+ for automatic Dark Title Bar) and Windows 11. Windows 7 / 8 are not supported.
-* **Known Limitations (v1.0.0):**
+* **Known Limitations (v1.1.0):**
   * **Windows-only backend** at present (Linux/macOS backends are not yet implemented, though OS/GPU calls are isolated behind abstract interfaces).
   * **No Windows UI Automation (UIA)** / screen-reader accessibility support yet.
   * **No advanced IME / Text Services Framework** (CJK composition / emoji picker).
